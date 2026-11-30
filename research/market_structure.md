@@ -9,7 +9,7 @@ trends and breaks. Everything below is what the code does. Where the chart has a
 |---|---|---|
 | Data | OKX BTC-USD index, 1h candles | `data/BTC_1h_*_index_signal_*.csv` (download: `research/download_data.py`) |
 | Swing size `LEG_N` | 8 candles | a pivot must be the extreme of 8 candles on each side |
-| Minimum leg `MIN_LEG` | 2.5 % | smaller legs are merged away |
+| Minimum leg `LEG_ATR`, `LEG_ATR_LEN` | 4 × ATR(720) | since 2026-11-24 a leg must be at least 4 × the 30-day ATR (1h, Wilder) in % of the close, as of the swing the leg starts from (about 2–4.5 %; see §1e). `LEG_ATR = 0` gives the fixed `MIN_LEG` (2.5 %) |
 | Break rule | **close** | only a candle close beyond a level breaks it; a wick through it does not |
 | Naming | MSB / MSS | **MSB** = market structure break (continuation; elsewhere BoS), **MSS** = market structure shift (reversal; elsewhere CHoCH) |
 
@@ -48,6 +48,40 @@ else drop l and a when b is more extreme than l, else a and b as before. Over 4 
 the same (411 trend changes, 6.0 MSS / month); fewer temporary swings (live labels 60 -> 50 / month). Backtests
 (with ZONE_REAL_LEG): shorts confirmed trend +18.0 % -> +18.7 %, shorts chart rules +12.3 % -> +14.1 %, but demand
 at a HL +31.8 % -> +25.1 % and all demand zones +36.4 % -> +30.8 %. Mixed, so it stays off.
+
+### 1e. ATR-based minimum leg (2026-11-24, default)
+The fixed 2.5 % treats quiet and wild periods the same. With `LEG_ATR > 0` the minimum leg is `LEG_ATR` × ATR(`LEG_ATR_LEN`)
+in % of the close at the leg's first swing (that swing's pivot candle, so it is known at its confirmation: no hindsight).
+`merge_legs` then removes the leg that is smallest **relative to its own minimum**; `leg_big_enough` (real legs, zones at a
+LH / HL) uses the same minimum. With a fixed minimum both give exactly the old result.
+
+The 30-day ATR is 0.5–1.1 % of price (median 0.72 %), so 4 × gives a minimum leg of about 2.0 % (2023, 2026) to 4.5 % (2021).
+
+Test (BTC 1h index, Jan 2020 → Nov 2026, all live; `backtest_leg_structure.py`, `backtest_zone_rules.py`, `backtest_demand.py`):
+
+| min leg | leg swings | MSS | follow the bias (0.05 %) | shorts, confirmed trend | demand at a HL (chart rule) | all demand zones |
+|---|---|---|---|---|---|---|
+| **2.5 % fixed (old)** | 2,276 | 737 | +576 % | 46 trades, +22.9 %, DD 8.9 % | 77, +19.9 %, DD 12.8 % | 91, +20.8 %, DD 14.4 % |
+| 2.8 % fixed | 1,988 | 727 | +835 % | 35, +4.3 % | 68, +28.1 % | 80, +31.3 % |
+| 3.0 % fixed | 1,794 | 689 | +406 % | 32, −7.3 % | 62, +30.5 % | 72, +25.7 % |
+| 3.5 % fixed | 1,472 | 661 | +1,659 % | 29, −3.8 % | 49, +15.9 % | 54, +10.3 % |
+| 3.0 × ATR 168 / 336 / 720 | ~2,560 | ~780 | +1,133 … +2,268 % | −10.6 … −1.0 % | −9.0 … +5.3 % | −15.6 … −1.2 % |
+| 3.5 × ATR 168 / 336 / 720 | ~2,100 | ~760 | +1,367 … +2,644 % | +9.0 … +18.2 % | +3.6 … +15.2 % | −2.1 … +7.5 % |
+| 4.0 × ATR 168 | 1,694 | 715 | +3,698 % | 33, +12.7 % | 54, +18.1 % | 61, +10.1 % |
+| 4.0 × ATR 336 | 1,710 | 721 | +2,417 % | 35, +18.2 % | 59, +18.9 % | 66, +10.9 % |
+| **4.0 × ATR 720 (default)** | 1,746 | 702 | +1,264 % | 40, **+25.9 %**, DD 8.7 % | 56, **+33.8 %**, DD 10.6 %, 1 losing year | 66, **+35.1 %**, DD 12.5 % |
+| 4.0 × ATR 1440 | 1,774 | 686 | +1,970 % | 38, +25.0 %, DD 7.8 % | 60, +21.4 % | 69, +23.8 % |
+| 4.0 × ATR 2160 | 1,776 | 668 | +3,528 % | 39, +23.9 %, DD 6.8 % | 61, +22.1 % | 68, +20.1 % |
+| 4.5 × ATR 336 / 720 / 1440 | ~1,460 | ~660 | +713 … +2,201 % | +24.0 … +24.8 % | +10.2 … +39.9 % | +10.4 … +44.5 % |
+| 5.0 × ATR 720 | 1,226 | 603 | +1,583 % | – | 35, +17.2 % | 41, +23.0 % |
+
+(1 % risk per trade, after fees; "follow the bias" = the leg-structure script's "new, hold old trend while grey" with 0.05 % fee per side.)
+
+- Every ATR setting follows the trend better than the fixed 2.5 % (+576 %), and 4 × ATR(720) is better in every year (2020 +176 vs +147 %, 2024 −26 vs −37 %).
+- A larger *fixed* leg helps the demand zones but costs the shorts. 4 × ATR keeps the shorts and improves demand: the volatility scaling does something a fixed % does not.
+- 3–3.5 × ATR (about as many swings as 2.5 %) is worse for the zones. From 4 × with a 30–90 day ATR the zones are as good or better with a lower drawdown.
+- **Caveat:** the zone results jump between neighbouring settings (4.5 × ATR(720) +39.9 % vs 4.5 × ATR(1440) +10.2 % for demand). 4 × ATR(720) is the best of the 4 × row, so expect the lower end of that row (+20–25 %) going forward. Zone rules were tuned on the 2.5 % structure and were not re-tuned.
+- In the chart (last 2 years only) the ATR starts at the first candle of that window, so the first weeks of the view use a less settled ATR.
 
 ## 2. Structural swings, ranges and levels
 
@@ -176,7 +210,7 @@ The zone rules were tuned on the current structure. The default stays `"structur
 ## 7. Supply zones (chart)
 
 - **The zone:** each 8-candle swing high, as confirmed live, spanning the full high-to-low range of the candle that made the high. A candle taller than 1 % (`WIDE_ZONE`) gives only its upper wick: from the high down to the body high (the higher of open and close), at least 0.5 % tall (`MIN_ZONE`). The sharp-drop test below still uses the candle low.
-- **Very sharp move down:** only zones price left very sharply: within 4 candles after the zone candle, a low at least 2 × ATR(14) (Wilder, as of the swing-high candle) below the zone bottom (`SHARP_K`, `SHARP_ATR`; until 23 Nov 2026 this was 1 × ATR within 6 candles). A red zone only counts as known from the later of the swing-high confirmation and the candle that completes the drop, so it adds no hindsight. Zones without it are not drawn for now (`DRAW_GREY`).
+- **Very sharp move down:** only zones price left very sharply: within 6 candles after the zone candle, a low at least 1.5 × ATR(14) (Wilder, as of the swing-high candle) below the zone bottom (`SHARP_K`, `SHARP_ATR`; 1 × ATR within 6 candles until 23 Nov 2026, 2 × ATR within 4 candles until the retune of 24 Nov, §7c). A red zone only counts as known from the later of the swing-high confirmation and the candle that completes the drop, so it adds no hindsight. Zones without it are not drawn for now (`DRAW_GREY`).
 - **When it is drawn:** the box starts at that candle. It is only drawn if the zone became known while the live bias was bearish (red, not grey), and before price traded back into it.
 - **Zones at a LH:** a swing high that is the top of a pullback of at least `MIN_LEG` % up from the leg low, and below the previous leg high (leg swings as known at its confirmation). Touches before the confirmation do not count. Since 23 Nov 2026 they also need the bearish live bias like the other zones (`LH_BIAS = True`): without it (the earlier looser rule: drawn whatever the bias, not ended by a bias change) they gave the long losing runs in the backtest.
 - **When it ends:** at the first of these:
@@ -218,7 +252,52 @@ The supply-zone rules mirrored for longs (`demand_zones`, green on the chart):
 - **Zones at a HL:** the bottom of a pullback of at least `MIN_LEG` % down from the leg high, above the previous leg low. Touches before the confirmation do not count; they need the bullish bias like the others (`LH_BIAS`).
 - **When it ends:** at the first of: a candle that trades back into it after price left it (a low above it first); a lower low; the live bias stops being bullish; a newer leg low settles.
 
-**Bias for the zones (since 23 Nov 2026, per side):** supply zones are shown in a bearish trend or a pending bearish MSS (bias bar red or faded red, `SUPPLY_MSS_OK = True`); demand zones in a bullish trend or a pending bullish MSS (green or faded green, `DEMAND_MSS_OK = True`). A zone ends when the bias leaves that set (`COUNTER_MSS_ENDS = True`). The chart's bias bar shows this live bias (it was the hindsight trend).
+**Bias for the zones (per side):** supply zones are shown only in a confirmed bearish trend (bias bar solid red, `SUPPLY_MSS_OK = False` since the retune of 24 Nov 2026, §7c; from 23 Nov also in a pending bearish MSS); demand zones in a bullish trend or a pending bullish MSS (green or faded green, `DEMAND_MSS_OK = True`). A zone ends when the bias leaves that set (`COUNTER_MSS_ENDS = True`). The chart's bias bar shows this live bias (it was the hindsight trend).
+
+## 7c. Zone rules retuned on the ATR legs (2026-11-24)
+
+`research/backtest_retune.py`: a grid of each side's zone rules on the ATR-leg structure, with the chart's own trades
+(`zone_trades`, 1 % risk, fees included). Ranked on **2020–2023 only (train)**, then checked on **2024 → Nov 2026 (test)**,
+which the ranking never saw. Supply: 96 combinations, demand: 432.
+
+| | rule | train 2020–23 | test 2024–26 | all | losing years |
+|---|---|---|---|---|---|
+| supply, before | 2 ATR in 4 candles, also in a bearish MSS | 29 trades, +3.5 % | 30, +7.9 % | +11.4 % | 3 |
+| **supply, now** | **1.5 ATR in 6 candles, confirmed downtrend only** | 40, **+36.4 %**, DD 11.9 % | 45, **+16.2 %**, DD 10.1 % | **+52.5 %** | **0** |
+| demand (unchanged) | 1.5 ATR + 1 % in 4 candles, at a HL, bullish MSS too, a bearish MSS keeps the zone | 35, +14.2 % | 21, +19.5 %, DD 5.4 % | +33.8 % | 1 |
+
+- The best single train score does not carry over (the rank correlation of train and test over all combinations is only
+  +0.14 for supply, +0.21 for demand), so the choice was made on what is **consistent in both halves**, averaged over the
+  rest of the grid, not on the top row.
+- **Supply:** the clear one is `SUPPLY_MSS_OK = False` (shorts only in a confirmed downtrend): +23.1 / +12.0 % (train / test)
+  on average vs +0.8 / +2.1 % with a pending MSS allowed. A 1.5 ATR drop beats 1, 2 and 2.5 in both halves. All 12
+  neighbours with a confirmed trend and 1.5–2 ATR within 4–8 candles are positive in both halves (test +7.3 … +24.4 %).
+  `SUPPLY_MIN_PCT` and `COUNTER_MSS_ENDS` make no consistent difference, so they stay (0 %, True).
+- **Demand:** the current rule already has every choice that is consistent in both halves (4 candles, 1.5 ATR, a bullish
+  MSS counts, a bearish MSS does not end the zone), and its test result (+19.5 %) beats almost all of the train top 15.
+  Unchanged. 12 candles, 1 ATR and "after a HH" looked good on train and failed on test.
+- The supply change makes more zones (72 instead of 39 on the 2-year chart): the softer drop adds zones, the
+  confirmed-trend rule removes the ones at the start of a reversal.
+
+## 7d. Discount / premium zones (tested 2026-11-24, not kept)
+
+Idea: more zones by also using zones in the discount half of the live range for longs (zone top <= the 50 % level between
+the MSS level (HL) and the MSB level (HH), zone bottom >= the HL), and the premium half for shorts. Two versions, with the
+current (retuned) rules, chart trades, 1 % risk, fees included:
+
+| | trades | win | total | max DD | 2020–23 / 2024–26 |
+|---|---|---|---|---|---|
+| shorts, current | 85 | 27 % | +52.5 % | 11.9 % | +36.4 / +16.2 % |
+| shorts, new fresh zones at internal highs in the premium half (106 zones) | 52 | 15 % | −13.8 % | 19.1 % | −6.8 / −7.1 % |
+| shorts, zones dropped as not fresh, kept when in the premium half (16 zones) | 4 | 0 % | −4.5 % | | |
+| longs, current | 56 | 32 % | +33.8 % | 10.6 % | +14.2 / +19.5 % |
+| longs, new fresh zones at internal lows in the discount half (84 zones) | 47 | 17 % | −10.1 % | 16.6 % | −2.1 / −8.0 % |
+| longs, zones dropped as not fresh, kept when in the discount half | 0 | | | | |
+
+- The extra zones lose in both halves on both sides; adding them halves the result and raises the drawdown to ~17 %.
+- Almost no dropped zone is in the right half when it would be shown: a pullback low that already got touched again is
+  usually at or near the bottom of the range, not a fresh level inside it.
+- The code was not kept (scratch scripts only).
 
 ## 8. Research notes
 
