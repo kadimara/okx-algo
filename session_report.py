@@ -202,6 +202,8 @@ def plot_trade_htf(df, sig: dict, trade: dict, path: Path, title: str,
               "london_mid": ("#8d99ae", ":"),
               "pd_high": ("#bc6c25", "-."), "pd_low": ("#bc6c25", "-.")}
     levels = {k[3:]: v for k, v in sig.items() if k.startswith("lv_") and k[3:] in styles and np.isfinite(v)}
+    if sig.get("level_break") in (None, "none", "asia"):     # previous-day levels only when the strategy uses them
+        levels = {k: v for k, v in levels.items() if not k.startswith("pd_")}
     for k, v in levels.items():
         colr, ls = styles[k]
         ax3.axhline(v, color=colr, ls=ls, lw=1)

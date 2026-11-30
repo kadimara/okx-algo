@@ -19,7 +19,7 @@ Strategy 1: London Opening Range Breakout (3m candles).
                 "none" = OR only, "asia" (default), "pd", "either" = Asia OR previous day, "both".
   Strength      the breakout candle must be strong: its range (strength_on="range", default) or body
                 ("body") >= strength x the average 3m candle range = ATR(14) of the 3m candles up to
-                the candle before (default 1.0; 0 = off)
+                the candle before (default 1.5; 0 = off)
   Entry type    entry="limit" (default): after that close, a limit order on the broken OR line
                 (buy at the OR high / sell at the OR low), valid until 10:30 London; no retest = no
                 trade. entry="market": fill at the next candle's open.
@@ -50,7 +50,7 @@ class LondonORBParams:
                                     # close (valid until entry_end), "market" = next candle's open
     trend: str = "sma_h"            # "sma_h", "sma_d", "ema_1h" or "none"
     level_break: str = "asia"       # "none", "asia" (default), "pd", "either", "both"
-    strength: float = 1.0           # breakout candle >= strength x ATR(14) of the 3m candles; 0 = off
+    strength: float = 1.5           # breakout candle >= strength x ATR(14) of the 3m candles; 0 = off
     strength_on: str = "range"      # "range" (high - low) or "body" (|close - open|)
     first_break_only: bool = True
     stop_mode: str = "mid"          # "mid" or "opposite"
@@ -165,7 +165,7 @@ class LondonORB:
                     "limit_price": (up_line if side == 1 else dn_line) if p.entry == "limit" else np.nan,
                     "limit_until": e1,
                     "lv_or_high": orh, "lv_or_low": orl, "lv_asia_high": ah, "lv_asia_low": al,
-                    "lv_pd_high": pdh, "lv_pd_low": pdl, "trigger_line": up_line if side == 1 else dn_line,
+                    "lv_pd_high": pdh, "lv_pd_low": pdl, "level_break": p.level_break, "trigger_line": up_line if side == 1 else dn_line,
                     "lv_vwap": vwap[j], "lv_trend": trend[j], "break_strength": (h[j] - l[j]) / atr3[j - 1],
                     "plot_from": a0,
                 })
