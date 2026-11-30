@@ -35,12 +35,13 @@ Strategy 1: London Opening Range Breakout (3m candles).
 analyze() returns one row per signal; the SessionBacktester executes them.
 All times are London wall-clock times converted per date (daylight saving safe).
 """
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 
 import numpy as np
 import pandas as pd
 
 from session_tools import LONDON, at, bar_length, plus_minutes
+from strategies.rline import RLineParams, decide, find_break
 
 
 @dataclass
@@ -53,6 +54,9 @@ class LondonORBParams:
                                     # close (valid until entry_end), "market" = next candle's open
     trend: str = "sma_h"            # "sma_h", "sma_d", "ema_1h" or "none"
     level_break: str = "asia"       # "none", "asia" (default), "pd", "either", "both"
+    trigger: str = "rline"          # "rline" (R-line fade / hold decision, default) or "confirm" (breakout
+                                    # close + open/close confirmation candle, limit entry)
+    rline: RLineParams = field(default_factory=RLineParams)
     strength: float = 1.0           # breakout candle >= strength x ATR(14) of the 3m candles; 0 = off
     confirm: int = 1                # candles after the breakout that must open AND close beyond the line
                                     # (filters liquidity sweeps); 0 = off
@@ -83,7 +87,12 @@ class LondonORB:
         p = self.p
         return (f"{self.name} (OR {p.or_minutes}m, ATR {p.atr_min:.2f}-{p.atr_max:.2f}, "
                 f"vwap {'on' if p.use_vwap else 'off'}, trend {p.trend}, "
-                f"break {p.level_break}, strength {p.strength:g}x {p.strength_on}, confirm {p.confirm}, {p.entry} entry, stop {p.stop_mode}, target {p.target_r}R)")
+                f"break {p.level_break}, " + (
+                    f"R-line {p.rline.confirm_bars} bars, hold {p.rline.hold_mode}, pullback "
+                    f"{'yes' if p.rline.require_pullback else 'no'}, {p.rline.trades}, market entry"
+                    if p.trigger == "rline" else
+                    f"strength {p.strength:g}x {p.strength_on}, confirm {p.confirm}, {p.entry} entry, "
+                    f"stop {p.stop_mode}") + f", target {p.target_r}R)")
 
     def analyze(self, df: pd.DataFrame) -> pd.DataFrame:
         """df: 3m candles with vwap, atr_d, ema_1h, sma_d, sma_h columns (session_tools.add_indicators)."""
@@ -140,6 +149,33 @@ class LondonORB:
             if ratio < p.atr_min or ratio > p.atr_max:
                 continue
             up_line, dn_line = trigger_line(1, orh, ah, pdh), trigger_line(-1, orl, al, pdl)
+            base = {"strategy": self.name, "day": d, "tp1_level": np.nan, "tp1_frac": p.tp1_frac,
+                    "tp1_r": p.target_r if p.tp1_frac >= 1 else p.tp1_r, "tp2_r": p.target_r,
+                    "time_stop": flat, "atr_d": a, "or_atr": ratio, "limit_until": e1,
+                    "lv_or_high": orh, "lv_or_low": orl, "lv_asia_high": ah, "lv_asia_low": al,
+                    "lv_pd_high": pdh, "lv_pd_low": pdl, "level_break": p.level_break, "plot_from": a0}
+            if p.trigger == "rline":
+                b, bside = find_break(h, l, ir1, ie1, up_line, dn_line)
+                if b is None:
+                    continue
+                line = up_line if bside == 1 else dn_line
+                dec = decide(o, h, l, c, b, bside, line, ie1, p.rline)
+                if dec is None:
+                    continue
+                k, side = dec["dec_i"], dec["trade_side"]
+                ok = True                                            # filters on the TRADE direction
+                if p.use_vwap:
+                    ok &= bool(np.isfinite(vwap[k]) and side * (c[k] - vwap[k]) > 0)
+                if p.trend != "none":
+                    ok &= bool(np.isfinite(trend[k]) and side * (c[k] - trend[k]) > 0)
+                if not ok:
+                    continue
+                rows.append({**base, "sig_i": k, "signal_time": df.index[k], "break_time": df.index[b],
+                             "side": side, "stop": dec["stop"], "kind": dec["kind"],
+                             "tp2_level": np.nan, "limit_price": np.nan, "trigger_line": line,
+                             "lv_r_open": dec["r_open"], "r_time": df.index[dec["r_i"]],
+                             "lv_vwap": vwap[k], "lv_trend": trend[k]})
+                continue
             j = ir1 - 1
             while j + 1 < ie1:
                 j += 1

@@ -53,7 +53,8 @@ class SessionBacktester(FuturesBacktester):
                  risk_pct: float = 1.0, contract_size: float = 0.1, max_leverage: float = 2.0,
                  maker_fee_pct: float = 0.02, taker_fee_pct: float = 0.05, slippage_pct: float = 0.02,
                  funding_pct_8h: float = 0.01, max_trades_day: int = 2, max_losses_day: int = 2,
-                 compound: bool = False, limit_through: float = 0.0, strategy_name: str = ""):
+                 compound: bool = False, limit_through: float = 0.0, min_risk_pct: float = 0.10,
+                 strategy_name: str = ""):
         super().__init__(candles, candles, starting_cash=starting_cash, risk_pct=risk_pct,
                          maker_fee_pct=maker_fee_pct, taker_fee_pct=taker_fee_pct,
                          slippage_pct=slippage_pct, funding_pct_8h=funding_pct_8h,
@@ -63,6 +64,7 @@ class SessionBacktester(FuturesBacktester):
         self.max_lev = max_leverage
         self.max_trades_day, self.max_losses_day = max_trades_day, max_losses_day
         self.compound = compound
+        self.min_risk = min_risk_pct / 100            # skip a trade whose stop is closer than this
         self.limit_through = limit_through          # USD price must trade beyond a limit to count as filled
 
     def run(self) -> dict:
@@ -123,6 +125,8 @@ class SessionBacktester(FuturesBacktester):
                 cands.append(s.tp2_level)
             if risk <= 0:
                 reason = "entry beyond the stop"
+            elif risk / fill < self.min_risk:
+                reason = "stop too close"
             elif side * (tp1 - fill) <= 0:
                 reason = "entry beyond TP1"
             elif not cands and s.tp1_frac < 1:
@@ -206,7 +210,8 @@ class SessionBacktester(FuturesBacktester):
                 times[exit_j] + pd.Timedelta(milliseconds=bar_ms) if why == "time" else times[exit_j],
                 exit_px, why, qty, pnl, fees, funding, r,
                 planned_r=side * (tp2 - fill) / risk, stop_pct=risk / fill * 100,
-                leverage=qty * fill / (cash - pnl), setup=s.strategy, strategy=s.strategy,
+                leverage=qty * fill / (cash - pnl), strategy=s.strategy,
+                setup=k if isinstance(k := getattr(s, "kind", None), str) else s.strategy,
                 contracts=n, tp1=tp1, tp1_hit=tp1_hit, atr_pct=s.atr_d / fill * 100,
                 signal_time=s.signal_time))
 

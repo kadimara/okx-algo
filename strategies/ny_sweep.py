@@ -17,19 +17,24 @@ Strategy 2: New York open sweep and reverse (3m candles).
 
 All times are wall-clock times in their own timezone, converted per date.
 """
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field, replace
 
 import numpy as np
 import pandas as pd
 
 from session_tools import LONDON, NEW_YORK, at, bar_length
+from strategies.rline import RLineParams, decide, find_break
 
 
 @dataclass
 class NYSweepParams:
     buffer: float = 20.0
     tp1_frac: float = 0.5
-    invalidation: str = "day"        # "day" or "side"
+    invalidation: str = "day"        # "day" or "side" (sweep trigger only)
+    trigger: str = "rline"           # "rline" (R-line fade / hold decision, default) or "sweep" (old trigger)
+    rline: RLineParams = field(default_factory=RLineParams)   # its buffer is replaced by `buffer` above
+    hold_target_r: float = 3.0       # R-line HOLD trades: one take profit at this R (fades keep the
+                                     # London mid / opposite extreme targets)
     skip_weekends: bool = True
     skip_fomc: bool = True
     news_filter: bool = True
@@ -49,12 +54,17 @@ class NYSweep:
 
     def describe(self) -> str:
         p = self.p
+        if p.trigger == "rline":
+            r = p.rline
+            return (f"{self.name} (R-line {r.confirm_bars} bars, hold {r.hold_mode}, pullback "
+                    f"{'yes' if r.require_pullback else 'no'}, {r.trades}, buffer ${p.buffer:g}, "
+                    f"hold target {p.hold_target_r}R)")
         return f"{self.name} (buffer ${p.buffer:g}, invalidation per {p.invalidation})"
 
     def analyze(self, df: pd.DataFrame) -> pd.DataFrame:
         p = self.p
         tn = df.index.as_unit("ns").asi8
-        h, l, c = (df[k].to_numpy(float) for k in ("high", "low", "close"))
+        o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
         atr = df["atr_d"].to_numpy(float)
         bar = bar_length(df)
         end_close = df.index[-1] + bar
@@ -78,6 +88,31 @@ class NYSweep:
             lh, ll = h[il0:il1].max(), l[il0:il1].min()
             mid = (lh + ll) / 2
             earliest = at(d, p.news_until, NEW_YORK) if (p.news_filter and d in news) else None
+            if p.trigger == "rline":
+                b, bside = find_break(h, l, il1, iw1, lh, ll)
+                if b is None:
+                    continue
+                rp = replace(p.rline, buffer=p.buffer)
+                dec = decide(o, h, l, c, b, bside, lh if bside == 1 else ll, iw1, rp)
+                if dec is None:
+                    continue
+                k, side = dec["dec_i"], dec["trade_side"]
+                if earliest is not None and df.index[k] + bar < earliest:
+                    continue
+                fade = dec["kind"] == "fade"
+                rows.append({
+                    "strategy": self.name, "day": d, "sig_i": k, "signal_time": df.index[k],
+                    "break_time": df.index[b], "side": side, "stop": dec["stop"], "kind": dec["kind"],
+                    "tp1_r": np.nan if fade else p.hold_target_r, "tp1_level": mid if fade else np.nan,
+                    "tp1_frac": p.tp1_frac if fade else 1.0,
+                    "tp2_r": np.nan if fade else p.hold_target_r,
+                    "tp2_level": (ll if side == -1 else lh) if fade else np.nan,
+                    "time_stop": flat, "atr_d": atr[k], "or_atr": (lh - ll) / atr[k] if atr[k] else np.nan,
+                    "lv_london_high": lh, "lv_london_low": ll, "lv_london_mid": mid,
+                    "lv_r_open": dec["r_open"], "r_time": df.index[dec["r_i"]],
+                    "plot_from": l0,
+                })
+                continue
 
             hi_ext, lo_ext = -np.inf, np.inf
             run_up = run_dn = 0

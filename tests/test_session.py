@@ -244,7 +244,7 @@ def test_limit_not_filled_is_skipped():
 @pytest.mark.parametrize("mode", ["asia", "pd", "either", "both"])
 def test_breakout_also_breaks_asia_or_previous_day(data, mode):
     sig = LondonORB(LondonORBParams(atr_min=0.0, atr_max=99, use_vwap=False, trend="none",
-                                    level_break=mode, skip_fomc=False)).analyze(data)
+                                    level_break=mode, skip_fomc=False, trigger="confirm")).analyze(data)
     for s in sig.itertuples():
         close = data["close"].iloc[s.sig_i]
         side = s.side
@@ -262,7 +262,7 @@ def test_breakout_also_breaks_asia_or_previous_day(data, mode):
 
 def test_breakout_candle_strength(data):
     st = LondonORB(LondonORBParams(atr_min=0.0, atr_max=99, use_vwap=False, trend="none", level_break="none",
-                                   strength=1.5, skip_fomc=False))
+                                   strength=1.5, skip_fomc=False, trigger="confirm"))
     sig = st.analyze(data)
     assert len(sig) > 0
     for s in sig.itertuples():
@@ -285,7 +285,7 @@ def test_single_target_exits_everything_without_break_even():
 
 def test_confirmation_candle_opens_and_closes_beyond(data):
     st = LondonORB(LondonORBParams(atr_min=0.0, atr_max=99, use_vwap=False, trend="none", level_break="none",
-                                   strength=0.0, confirm=1, skip_fomc=False))
+                                   strength=0.0, confirm=1, skip_fomc=False, trigger="confirm"))
     sig = st.analyze(data)
     assert len(sig) > 0
     for s in sig.itertuples():
@@ -295,3 +295,51 @@ def test_confirmation_candle_opens_and_closes_beyond(data):
         for col in ("open", "close"):
             assert s.side * (data[col].iloc[s.sig_i] - line) > 0
         assert s.side * (data["close"].iloc[b] - line) > 0
+
+
+# ---------------------------------------------------------------- R-line trigger
+from strategies.rline import RLineParams, decide  # noqa: E402
+
+
+def arr(rows):
+    a = np.array(rows, float)
+    return a[:, 0], a[:, 1], a[:, 2], a[:, 3]
+
+
+def test_rline_fakeout_fades_the_break():
+    # level 100. R = last red candle before B (index 1, open 99.5). B (2) trades above 100.
+    # candle 3: red, closes 99.3 < R open 99.5 -> FADE short, stop = highest high since B + buffer.
+    o, h, l, c = arr([[98, 99, 97.9, 98.9], [99.5, 99.6, 98.8, 99.0], [99.0, 100.6, 98.9, 100.2],
+                      [100.2, 100.4, 99.1, 99.3], [99.3, 99.4, 98, 98.2]])
+    d = decide(o, h, l, c, 2, 1, 100.0, 5, RLineParams(buffer=0.1))
+    assert d["kind"] == "fade" and d["trade_side"] == -1 and d["dec_i"] == 3
+    assert d["r_i"] == 1 and d["r_open"] == 99.5 and d["stop"] == pytest.approx(100.7)
+
+
+def test_rline_hold_continues_the_break():
+    # B (2) closes above 100; candle 3 green closes above 100 -> HOLD long at once, stop = R open - buffer
+    o, h, l, c = arr([[98, 99, 97.9, 98.9], [99.5, 99.6, 98.8, 99.0], [99.0, 100.6, 98.9, 100.4],
+                      [100.4, 101, 100.3, 100.9], [100.9, 101, 100.5, 100.6]])
+    d = decide(o, h, l, c, 2, 1, 100.0, 5, RLineParams(buffer=0.1))
+    assert d["kind"] == "hold" and d["trade_side"] == 1 and d["dec_i"] == 3
+    assert d["stop"] == pytest.approx(99.4)
+
+
+def test_rline_require_pullback_and_timeout():
+    o, h, l, c = arr([[98, 99, 97.9, 98.9], [99.5, 99.6, 98.8, 99.0], [99.0, 100.6, 98.9, 100.4],
+                      [100.4, 101, 100.3, 100.9], [100.9, 101, 100.2, 100.3], [100.3, 101.2, 100.2, 101.1],
+                      [101.1, 101.3, 101.0, 101.2]])
+    p = RLineParams(buffer=0.1, require_pullback=True)
+    d = decide(o, h, l, c, 2, 1, 100.0, 7, p)
+    assert d["kind"] == "hold" and d["dec_i"] == 5         # green at 3 ignored; red pullback at 4 first
+    assert decide(o, h, l, c, 2, 1, 100.0, 7, RLineParams(buffer=0.1, require_pullback=True,
+                                                          confirm_bars=2)) is None
+
+
+def test_rline_short_side_mirror():
+    # break of a LOW at 100: R = last green candle before B (open 100.5); a green candle closing
+    # above 100.5 -> fade LONG
+    o, h, l, c = arr([[102, 102.1, 101, 101.1], [100.5, 101.2, 100.4, 101.0], [101.0, 101.1, 99.4, 99.8],
+                      [99.8, 100.9, 99.7, 100.8]])
+    d = decide(o, h, l, c, 2, -1, 100.0, 4, RLineParams(buffer=0.1))
+    assert d["kind"] == "fade" and d["trade_side"] == 1 and d["stop"] == pytest.approx(99.3)

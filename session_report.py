@@ -87,8 +87,9 @@ def breakdown(t: pd.DataFrame, atr_edges=None) -> dict:
     agg = lambda g: pd.Series({"n": int(len(g)), "win%": round((g["pnl"] > 0).mean() * 100),
                                "avgR": round(g["r"].mean(), 3), "totR": round(g["r"].sum(), 1)}, dtype=object)
     out = {}
-    for col in ("strategy", "weekday", "side", "atr_regime", "reason"):
-        if col == "strategy" and t["strategy"].nunique() < 2:
+    t["setup"] = t["setup"].where(t["setup"] != t["strategy"], "-")
+    for col in ("strategy", "setup", "weekday", "side", "atr_regime", "reason"):
+        if col in ("strategy", "setup") and t[col].nunique() < 2:
             continue
         out[col] = t.groupby(col, observed=True).apply(agg, include_groups=False)
     out["year"] = t.groupby(pd.to_datetime(t["entry_time"]).dt.year).apply(agg, include_groups=False)

@@ -24,6 +24,7 @@ from session_report import breakdown, fmt_stats, plot_trade, stats, trade_log
 from session_tools import add_indicators, load_3m, load_calendar
 from strategies.london_orb import LondonORB, LondonORBParams
 from strategies.ny_sweep import NYSweep, NYSweepParams
+from strategies.rline import RLineParams
 
 OUT = Path("results")
 LINES = []
@@ -49,6 +50,8 @@ def main():
     ap.add_argument("--funding", type=float, default=0.01, help="%% per 8h; longs pay")
     ap.add_argument("--limit-through", type=float, default=0.0,
                     help="USD price must trade beyond a limit entry to count as filled (queue risk)")
+    ap.add_argument("--min-risk", type=float, default=0.10,
+                    help="skip trades whose stop is closer than this %% of the entry (costs would dominate)")
     ap.add_argument("--compound", action="store_true", help="size on current equity instead of the starting balance")
     ap.add_argument("--split", type=float, default=0.7, help="in-sample share of the period")
     ap.add_argument("--min-is-trades", type=int, default=40, help="a tuned setting needs this many in-sample trades")
@@ -63,7 +66,8 @@ def main():
     costs = dict(maker_fee_pct=args.maker_fee, taker_fee_pct=args.taker_fee,
                  slippage_pct=args.slippage, funding_pct_8h=args.funding)
     base = dict(starting_cash=args.cash, risk_pct=args.risk, contract_size=args.contract,
-                max_leverage=args.max_leverage, compound=args.compound, limit_through=args.limit_through)
+                max_leverage=args.max_leverage, compound=args.compound, limit_through=args.limit_through,
+                min_risk_pct=args.min_risk)
 
     def run(sig, a=None, b=None, cost_mult=1.0, name=""):
         if len(sig):
@@ -105,6 +109,42 @@ def main():
     trade_log(comb).to_csv(OUT / "session_trades.csv", index=False)
     if len(main_res["Combined S1 + S2"]["skipped"]):
         main_res["Combined S1 + S2"]["skipped"].to_csv(OUT / "session_skipped.csv", index=False)
+
+    # ---------- 1b. R-line trigger: fade vs hold ----------
+    say("\n" + "=" * 110 + "\n1b. R-LINE TRIGGER: FADE (against the break) vs HOLD (with the break), reported separately\n"
+        + "=" * 110)
+    say("Columns per kind: trades, win %, avg R, total R, profit factor (R), OOS avg R (from the 70/30 split).")
+    rl_rows = []
+    variants = [("S1", vf) for vf in (True, False)] + [("S2", None)]
+    for (strat, filt), bars, hm, pb in itertools.product(variants, (3, 5, 10),
+                                                         ("close_beyond_level", "any_same_color_candle"),
+                                                         (False, True)):
+        rp = RLineParams(confirm_bars=bars, hold_mode=hm, require_pullback=pb)
+        if strat == "S1":
+            sg = LondonORB(replace(s1.p, trigger="rline", rline=rp, use_vwap=filt,
+                                   trend=s1.p.trend if filt else "none"), cal).analyze(df)
+        else:
+            sg = NYSweep(replace(s2.p, trigger="rline", rline=rp), cal).analyze(df)
+        tr = run(sg)["trades"]
+        row = {"strategy": strat + (" filters on" if filt else " no filters" if filt is False else ""),
+               "bars": bars, "hold_mode": "level" if hm == "close_beyond_level" else "any",
+               "pullback": pb}
+        for kind in ("fade", "hold"):
+            k = tr[tr["setup"] == kind] if len(tr) else tr
+            ko = k[pd.to_datetime(k["entry_time"]) >= split] if len(k) else k
+            r = k["r"].to_numpy() if len(k) else np.zeros(0)
+            row.update({f"{kind} n": len(r),
+                        f"{kind} win%": round((r > 0).mean() * 100) if len(r) else np.nan,
+                        f"{kind} avgR": round(r.mean(), 3) if len(r) else np.nan,
+                        f"{kind} totR": round(r.sum(), 1),
+                        f"{kind} pf": round(r[r > 0].sum() / -r[r < 0].sum(), 2) if (r < 0).any() else np.nan,
+                        f"{kind} oosR": round(ko["r"].mean(), 3) if len(ko) else np.nan})
+        rl_rows.append(row)
+    rl = pd.DataFrame(rl_rows)
+    rl.to_csv(OUT / "session_rline.csv", index=False)
+    for strat in rl["strategy"].unique():
+        say(f"\n  {strat}:\n" + "\n".join("    " + ln for ln in rl[rl["strategy"] == strat].drop(columns="strategy")
+                                            .to_string(index=False).splitlines()))
 
     # ---------- 2. parameter sweep ----------
     say("\n" + "=" * 110 + "\n2. PARAMETER SWEEP (full period; S1: OR length x ATR bounds x take-profit R)\n" + "=" * 110)
