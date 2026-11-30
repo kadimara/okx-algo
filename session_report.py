@@ -176,8 +176,9 @@ def _time_ticks(ax, seg, n=8, fmt="%d %b %H:%M"):
 
 
 def plot_trade_htf(df, sig: dict, trade: dict, path: Path, title: str,
-                   days_1h: int = 6, days_4h: int = 30, ema_len: int = 20):
-    """Top: the 3m trade with its levels. Bottom: 1h (with EMA) and 4h context, plus 12h / 3 days after the trade day.
+                   htf=(("4h", 14, "1D"),), ema_len: int = 20):
+    """Top: the 3m trade with its levels. Below: one panel per (rule, days back, time after the trade day)
+    in htf, default the 4h of the last 14 days. A 1h panel also shows the EMA.
     The shaded part of the HTF charts is after the entry (hindsight, for reference only)."""
     import matplotlib
     matplotlib.use("Agg")
@@ -187,8 +188,9 @@ def plot_trade_htf(df, sig: dict, trade: dict, path: Path, title: str,
     entry_t, exit_t = pd.Timestamp(trade["entry_time"]), pd.Timestamp(trade["exit_time"])
     day_end = pd.Timestamp(sig["time_stop"]).tz_convert(CET).normalize() + pd.Timedelta("1D")
     fig = plt.figure(figsize=(16, 10), dpi=110)
-    gs = fig.add_gridspec(2, 2, height_ratios=[1.15, 1], hspace=0.32, wspace=0.12)
-    ax3, ax1, ax4 = fig.add_subplot(gs[0, :]), fig.add_subplot(gs[1, 0]), fig.add_subplot(gs[1, 1])
+    gs = fig.add_gridspec(2, len(htf), height_ratios=[1.15, 1], hspace=0.32, wspace=0.12)
+    ax3 = fig.add_subplot(gs[0, :])
+    hax = [fig.add_subplot(gs[1, i]) for i in range(len(htf))]
 
     # ---- 3m trade chart
     seg = df.loc[pd.Timestamp(sig["plot_from"]):pd.Timestamp(sig["time_stop"]) + pd.Timedelta("15min")]
@@ -214,7 +216,7 @@ def plot_trade_htf(df, sig: dict, trade: dict, path: Path, title: str,
     ax3.grid(alpha=0.2)
 
     # ---- 1h and 4h context
-    for ax, rule, days, after in ((ax1, "1h", days_1h, "12h"), (ax4, "4h", days_4h, "3D")):
+    for ax, (rule, days, after) in zip(hax, htf):
         start = day_end - pd.Timedelta(days=days)
         stop_t = day_end + pd.Timedelta(after)
         bars = df.loc[start:stop_t - pd.Timedelta("1ns")].resample(rule).agg(agg).dropna()
