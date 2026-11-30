@@ -16,7 +16,7 @@ Strategy 1: London Opening Range Breakout (3m candles).
   Level break   level_break: the breakout must also break the Asian range and/or the previous
                 trading day's high / low (UTC day; Monday uses Friday). The trigger line is then
                 the farthest of the OR line and the required level(s):
-                "none" = OR only, "asia", "pd", "either" = Asia OR previous day (default), "both".
+                "none" = OR only, "asia" (default), "pd", "either" = Asia OR previous day, "both".
   Entry type    entry="limit" (default): after that close, a limit order on the broken OR line
                 (buy at the OR high / sell at the OR low), valid until 10:30 London; no retest = no
                 trade. entry="market": fill at the next candle's open.
@@ -45,7 +45,7 @@ class LondonORBParams:
     entry: str = "limit"            # "limit" = buy/sell limit on the broken trigger line after the breakout
                                     # close (valid until entry_end), "market" = next candle's open
     trend: str = "sma_h"            # "sma_h", "sma_d", "ema_1h" or "none"
-    level_break: str = "either"     # "none", "asia", "pd", "either", "both"
+    level_break: str = "asia"       # "none", "asia" (default), "pd", "either", "both"
     first_break_only: bool = True
     stop_mode: str = "mid"          # "mid" or "opposite"
     tp1_r: float = 1.0
