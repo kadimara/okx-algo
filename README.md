@@ -292,3 +292,23 @@ python run_live_ms.py --live                # real money, asks you to type YES
 - **More coins:** start one bot per coin, each in its own terminal (`--base ETH`, ...). Each has its
   own state file and log (`logs/ms_ETH_<date>.log`) and risks `--risk` % of the whole account.
   `--max-open` (default 3) blocks new entries while that many positions are open on the account.
+
+## Session strategies (BTC perp, 3m candles)
+
+```
+session_tools.py           session times (timezone-aware, DST-safe) + session VWAP, daily ATR, 1h EMA (no lookahead)
+strategies/london_orb.py   S1 London opening range breakout
+strategies/ny_sweep.py     S2 New York open sweep of the London high/low and reverse
+session_backtester.py      engine (extends FuturesBacktester): market entry at next open, 50% at TP1 + break-even,
+                           final target, time stop, whole 0.1 BTC contracts, daily trade/loss limits
+session_report.py          stats (win, avg R, PF, max DD, Sharpe, losing streak), breakdowns, trade log, plots
+run_backtest_session.py    main runs, parameter sweep, filters on/off, 70/30 IS/OOS, doubled costs
+research/econ_calendar.csv FOMC / CPI / NFP dates for the day filters
+tests/test_session.py      DST session windows, same-candle stop/target, no lookahead
+```
+
+```bash
+python run_backtest_session.py            # needs data/BTC-USDT-SWAP_3m.csv (time, open, high, low, close, volume)
+python -m pytest tests/test_session.py -q
+```
+Output goes to `results/` (report, trade log with UTC + CET times, sweeps, plots).

@@ -1,0 +1,130 @@
+"""
+Strategy 1: London Opening Range Breakout (3m candles).
+
+  Asian range   high / low 00:00-07:00 London
+  Opening range high / low 08:00-08:30 London (or_minutes)
+  Size filter   skip the day if OR width < atr_min or > atr_max of the 14-day ATR
+                (ATR of completed UTC days only)
+  Entry         first 3m candle that CLOSES outside the OR, closing between the OR end
+                and 10:30 London. Long: close > OR high and > session VWAP and (optional)
+                > 1h EMA20. Short mirrored. Fill at the next candle's open (engine).
+                first_break_only=True: if that first close outside fails a filter, no trade
+                that day; False: keep looking for a close that passes all filters.
+  Stop          OR midpoint (stop_mode "mid") or the opposite side of the OR ("opposite")
+  Targets       tp1_frac at tp1_r R, stop to break-even; the rest at target_r R or at the
+                Asian high / low if that lies beyond TP1, whichever comes first
+  Time stop     flat at 11:00 London; one trade per day
+
+analyze() returns one row per signal; the SessionBacktester executes them.
+All times are London wall-clock times converted per date (daylight saving safe).
+"""
+from dataclasses import asdict, dataclass
+
+import numpy as np
+import pandas as pd
+
+from session_tools import LONDON, at, bar_length, plus_minutes
+
+
+@dataclass
+class LondonORBParams:
+    or_minutes: int = 30
+    atr_min: float = 0.10
+    atr_max: float = 0.40
+    use_vwap: bool = True
+    use_ema: bool = True
+    first_break_only: bool = True
+    stop_mode: str = "mid"          # "mid" or "opposite"
+    tp1_r: float = 1.0
+    tp1_frac: float = 0.5
+    target_r: float = 2.0
+    use_asia_target: bool = True
+    skip_weekends: bool = True
+    skip_fomc: bool = True
+    asia_start: str = "00:00"
+    asia_end: str = "07:00"
+    or_start: str = "08:00"
+    entry_end: str = "10:30"
+    flat_at: str = "11:00"
+
+
+class LondonORB:
+    name = "S1 London ORB"
+
+    def __init__(self, params: LondonORBParams = None, calendar: dict = None):
+        self.p = params or LondonORBParams()
+        self.cal = calendar or {}
+
+    def describe(self) -> str:
+        p = self.p
+        return (f"{self.name} (OR {p.or_minutes}m, ATR {p.atr_min:.2f}-{p.atr_max:.2f}, "
+                f"vwap {'on' if p.use_vwap else 'off'}, ema {'on' if p.use_ema else 'off'}, "
+                f"stop {p.stop_mode}, target {p.target_r}R)")
+
+    def analyze(self, df: pd.DataFrame) -> pd.DataFrame:
+        """df: 3m candles with vwap, atr_d, ema_1h columns (session_tools.add_indicators)."""
+        p = self.p
+        tn = df.index.as_unit("ns").asi8
+        o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
+        vwap, atr, ema = (df[k].to_numpy(float) for k in ("vwap", "atr_d", "ema_1h"))
+        bar = bar_length(df)
+        end_close = df.index[-1] + bar
+        fomc = self.cal.get("FOMC", set())
+        idx = lambda t: int(np.searchsorted(tn, t.value))
+        or_end = plus_minutes(p.or_start, p.or_minutes)
+
+        rows = []
+        days = pd.date_range(df.index[0].date(), df.index[-1].date(), freq="B" if p.skip_weekends else "D")
+        for day in days:
+            d = day.date()
+            if p.skip_fomc and d in fomc:
+                continue
+            a0, a1 = at(d, p.asia_start, LONDON), at(d, p.asia_end, LONDON)
+            r0, r1 = at(d, p.or_start, LONDON), at(d, or_end, LONDON)
+            e1, flat = at(d, p.entry_end, LONDON), at(d, p.flat_at, LONDON)
+            if a0 < df.index[0] or flat > end_close:
+                continue
+            ia0, ia1, ir0, ir1, ie1 = idx(a0), idx(a1), idx(r0), idx(r1), idx(e1)
+            # skip days with missing candles in the ranges
+            if ia1 - ia0 != (a1 - a0) // bar or ir1 - ir0 != (r1 - r0) // bar or ie1 - ir1 != (e1 - r1) // bar:
+                continue
+            ah, al = h[ia0:ia1].max(), l[ia0:ia1].min()
+            orh, orl = h[ir0:ir1].max(), l[ir0:ir1].min()
+            a = atr[ir1 - 1]                      # known at the close of the OR
+            if not np.isfinite(a) or a <= 0:
+                continue
+            ratio = (orh - orl) / a
+            if ratio < p.atr_min or ratio > p.atr_max:
+                continue
+            for j in range(ir1, ie1):
+                up, dn = c[j] > orh, c[j] < orl
+                if not (up or dn):
+                    continue
+                side = 1 if up else -1
+                ok = True
+                if p.use_vwap:
+                    ok &= bool(np.isfinite(vwap[j]) and side * (c[j] - vwap[j]) > 0)
+                if p.use_ema:
+                    ok &= bool(np.isfinite(ema[j]) and side * (c[j] - ema[j]) > 0)
+                if not ok:
+                    if p.first_break_only:
+                        break
+                    continue
+                mid = (orh + orl) / 2
+                stop = mid if p.stop_mode == "mid" else (orl if side == 1 else orh)
+                rows.append({
+                    "strategy": self.name, "day": d, "sig_i": j, "signal_time": df.index[j],
+                    "side": side, "stop": stop,
+                    "tp1_r": p.tp1_r, "tp1_level": np.nan, "tp1_frac": p.tp1_frac,
+                    "tp2_r": p.target_r,
+                    "tp2_level": (ah if side == 1 else al) if p.use_asia_target else np.nan,
+                    "time_stop": flat, "atr_d": a, "or_atr": ratio,
+                    "lv_or_high": orh, "lv_or_low": orl, "lv_asia_high": ah, "lv_asia_low": al,
+                    "lv_vwap": vwap[j], "lv_ema": ema[j],
+                    "plot_from": a0,
+                })
+                break
+        return pd.DataFrame(rows)
+
+    def params(self) -> dict:
+        return asdict(self.p)
