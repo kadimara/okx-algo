@@ -13,6 +13,9 @@ Strategy 1: London Opening Range Breakout (3m candles).
                 "none" = no trend filter. Fill at the next candle's open (engine).
                 first_break_only=True: if that first close outside fails a filter, no trade
                 that day; False: keep looking for a close that passes all filters.
+  Entry type    entry="limit" (default): after that close, a limit order on the broken OR line
+                (buy at the OR high / sell at the OR low), valid until 10:30 London; no retest = no
+                trade. entry="market": fill at the next candle's open.
   Stop          OR midpoint (stop_mode "mid") or the opposite side of the OR ("opposite")
   Targets       tp1_frac at tp1_r R, stop to break-even; the rest at target_r R or at the
                 Asian high / low if that lies beyond TP1, whichever comes first
@@ -35,6 +38,8 @@ class LondonORBParams:
     atr_min: float = 0.10
     atr_max: float = 0.40
     use_vwap: bool = True
+    entry: str = "limit"            # "limit" = buy/sell limit on the broken OR line after the breakout
+                                    # close (valid until entry_end), "market" = next candle's open
     trend: str = "sma_h"            # "sma_h", "sma_d", "ema_1h" or "none"
     first_break_only: bool = True
     stop_mode: str = "mid"          # "mid" or "opposite"
@@ -62,7 +67,7 @@ class LondonORB:
         p = self.p
         return (f"{self.name} (OR {p.or_minutes}m, ATR {p.atr_min:.2f}-{p.atr_max:.2f}, "
                 f"vwap {'on' if p.use_vwap else 'off'}, trend {p.trend}, "
-                f"stop {p.stop_mode}, target {p.target_r}R)")
+                f"{p.entry} entry, stop {p.stop_mode}, target {p.target_r}R)")
 
     def analyze(self, df: pd.DataFrame) -> pd.DataFrame:
         """df: 3m candles with vwap, atr_d, ema_1h, sma_d, sma_h columns (session_tools.add_indicators)."""
@@ -125,6 +130,8 @@ class LondonORB:
                     "tp2_r": p.target_r,
                     "tp2_level": (ah if side == 1 else al) if p.use_asia_target else np.nan,
                     "time_stop": flat, "atr_d": a, "or_atr": ratio,
+                    "limit_price": (orh if side == 1 else orl) if p.entry == "limit" else np.nan,
+                    "limit_until": e1,
                     "lv_or_high": orh, "lv_or_low": orl, "lv_asia_high": ah, "lv_asia_low": al,
                     "lv_vwap": vwap[j], "lv_trend": trend[j],
                     "plot_from": a0,

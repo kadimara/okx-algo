@@ -47,6 +47,8 @@ def main():
     ap.add_argument("--taker-fee", type=float, default=0.05, help="%% on entry, stops, time stop")
     ap.add_argument("--slippage", type=float, default=0.02, help="%% on market fills")
     ap.add_argument("--funding", type=float, default=0.01, help="%% per 8h; longs pay")
+    ap.add_argument("--limit-through", type=float, default=0.0,
+                    help="USD price must trade beyond a limit entry to count as filled (queue risk)")
     ap.add_argument("--compound", action="store_true", help="size on current equity instead of the starting balance")
     ap.add_argument("--split", type=float, default=0.7, help="in-sample share of the period")
     ap.add_argument("--min-is-trades", type=int, default=40, help="a tuned setting needs this many in-sample trades")
@@ -61,7 +63,7 @@ def main():
     costs = dict(maker_fee_pct=args.maker_fee, taker_fee_pct=args.taker_fee,
                  slippage_pct=args.slippage, funding_pct_8h=args.funding)
     base = dict(starting_cash=args.cash, risk_pct=args.risk, contract_size=args.contract,
-                max_leverage=args.max_leverage, compound=args.compound)
+                max_leverage=args.max_leverage, compound=args.compound, limit_through=args.limit_through)
 
     def run(sig, a=None, b=None, cost_mult=1.0, name=""):
         if len(sig):
@@ -138,7 +140,15 @@ def main():
         + "\n".join("    " + ln for ln in sw2.to_string(index=False).splitlines()))
 
     # ---------- 3. filters on / off ----------
-    say("\n" + "=" * 110 + "\n3. S1 VWAP / TREND FILTERS (full period, other parameters default)\n" + "=" * 110)
+    say("\n" + "=" * 110 + "\n3. S1 ENTRY TYPE AND VWAP / TREND FILTERS (full period, other parameters default)\n" + "=" * 110)
+    for ent in ("limit", "market"):
+        st = run(LondonORB(replace(s1.p, entry=ent), cal).analyze(df))["stats"]
+        say(f"  {ent:<6} entry: {fmt_stats(st)}")
+    sig_lim = LondonORB(replace(s1.p, entry="limit"), cal).analyze(df)
+    for x in (0, 5, 10, 25, 50):
+        res = SessionBacktester(df, sig_lim, **{**base, "limit_through": x}, **costs).run()
+        say(f"  limit, price must trade ${x:>2} through the line: {fmt_stats(stats(res, t0, t1))}")
+    say("  (rest: entry type as default)")
     for vw, tr, fb in itertools.product((True, False), ("sma_h", "sma_d", "ema_1h", "none"), (True, False)):
         p = replace(s1.p, use_vwap=vw, trend=tr, first_break_only=fb)
         st = run(LondonORB(p, cal).analyze(df))["stats"]

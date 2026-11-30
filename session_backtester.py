@@ -4,6 +4,11 @@ Futures backtest engine for the intraday session strategies (S1 London ORB, S2 N
 Extends FuturesBacktester (same fee / slippage / funding model and Trade record) with
 what those strategies need:
   - market entries: a signal at candle i's close fills at candle i+1's open (+ slippage, taker fee)
+  - limit entries (signal has a limit_price and limit_until): a resting order from candle i+1 on;
+    a buy fills when the low reaches the price (at the open if it opened below), a sell when the
+    high does (limit_through: price must trade that many USD beyond it, for queue risk); maker fee,
+    no slippage; cancelled if not filled before limit_until. On the fill
+    candle the stop can be hit, the targets not (we can't know whether they came before the fill)
   - a partial exit at TP1 (tp1_frac), then the stop moves to break-even (the entry fill)
     from the NEXT candle on: inside one candle we can't know the order of the moves
   - a final target, and a time stop per trade (market exit at the close of the last candle
@@ -48,7 +53,7 @@ class SessionBacktester(FuturesBacktester):
                  risk_pct: float = 1.0, contract_size: float = 0.1, max_leverage: float = 2.0,
                  maker_fee_pct: float = 0.02, taker_fee_pct: float = 0.05, slippage_pct: float = 0.02,
                  funding_pct_8h: float = 0.01, max_trades_day: int = 2, max_losses_day: int = 2,
-                 compound: bool = False, strategy_name: str = ""):
+                 compound: bool = False, limit_through: float = 0.0, strategy_name: str = ""):
         super().__init__(candles, candles, starting_cash=starting_cash, risk_pct=risk_pct,
                          maker_fee_pct=maker_fee_pct, taker_fee_pct=taker_fee_pct,
                          slippage_pct=slippage_pct, funding_pct_8h=funding_pct_8h,
@@ -58,6 +63,7 @@ class SessionBacktester(FuturesBacktester):
         self.max_lev = max_leverage
         self.max_trades_day, self.max_losses_day = max_trades_day, max_losses_day
         self.compound = compound
+        self.limit_through = limit_through          # USD price must trade beyond a limit to count as filled
 
     def run(self) -> dict:
         c = self.candles
@@ -73,10 +79,24 @@ class SessionBacktester(FuturesBacktester):
 
         for s in self.signals.itertuples(index=False):
             i, side = int(s.sig_i), int(s.side)
+            long = side == 1
             e = i + 1
             last = int(np.searchsorted(tn, pd.Timestamp(s.time_stop).value)) - 1
+            lim = getattr(s, "limit_price", np.nan)
+            is_limit = lim is not None and np.isfinite(lim)
             reason = None
-            if e >= len(c) or last < e:
+            if is_limit:                               # resting limit order: first candle that trades through it
+                until = min(last, int(np.searchsorted(tn, pd.Timestamp(s.limit_until).value)) - 1)
+                lt = self.limit_through
+                touch = (l[e:until + 1] <= lim - lt) if long else (h[e:until + 1] >= lim + lt)
+                hits = np.flatnonzero(touch)
+                if len(hits):
+                    e = e + int(hits[0])
+                else:
+                    reason = "limit not filled"
+            if reason:
+                pass
+            elif e >= len(c) or last < e:
                 reason = "no candles after the signal"
             elif e <= busy_until:
                 reason = "position open"
@@ -90,8 +110,10 @@ class SessionBacktester(FuturesBacktester):
                 skipped.append({"strategy": s.strategy, "signal_time": s.signal_time, "reason": reason})
                 continue
 
-            long = side == 1
-            fill = o[e] * (1 + self.slip if long else 1 - self.slip)
+            if is_limit:
+                fill = min(o[e], lim) if long else max(o[e], lim)
+            else:
+                fill = o[e] * (1 + self.slip if long else 1 - self.slip)
             risk = side * (fill - s.stop)
             tp1 = s.tp1_level if np.isfinite(s.tp1_level) else fill + side * s.tp1_r * risk
             cands = []
@@ -119,7 +141,7 @@ class SessionBacktester(FuturesBacktester):
             qty = n * self.contract
             n1 = math.floor(n * s.tp1_frac + 1e-9)        # contracts closed at TP1 (0 with 1 contract)
 
-            fees = qty * fill * self.taker
+            fees = qty * fill * (self.maker if is_limit else self.taker)
             gross = funding = 0.0
             rem = qty
             stop, be_next, tp1_hit = s.stop, False, False
@@ -140,8 +162,10 @@ class SessionBacktester(FuturesBacktester):
                     exit_px, exit_j, why = px, k, "break-even" if tp1_hit else "stop"
                     rem = 0.0
                     break
-                # 2) TP1, then the final target
-                if not tp1_hit and hit(tp1, k):
+                # 2) TP1, then the final target (not on a limit order's fill candle)
+                if is_limit and k == e:
+                    pass
+                elif not tp1_hit and hit(tp1, k):
                     gap = (o[k] >= tp1) if long else (o[k] <= tp1)
                     px = o[k] if gap else tp1
                     q1 = n1 * self.contract
@@ -149,7 +173,7 @@ class SessionBacktester(FuturesBacktester):
                     fees += q1 * px * self.maker
                     rem -= q1
                     tp1_hit, be_next = True, True
-                if tp1_hit and hit(tp2, k):
+                if tp1_hit and hit(tp2, k) and not (is_limit and k == e):
                     gap = (o[k] >= tp2) if long else (o[k] <= tp2)
                     px = o[k] if gap else tp2
                     gross += side * rem * (px - fill)

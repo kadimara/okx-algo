@@ -205,3 +205,37 @@ def test_daily_limits():
     res = SessionBacktester(c, sig, starting_cash=100_000, max_leverage=100, max_trades_day=5,
                             max_losses_day=2).run()
     assert len(res["trades"]) == 2 and res["skipped"]["reason"].iloc[0] == "daily loss limit"
+
+
+# ---------------------------------------------------------------- limit entries
+def limit_signal(c, price, side=1, stop=99.0, until=None):
+    return signal(side=side, stop=stop).assign(signal_time=c.index[0], limit_price=price,
+                                               limit_until=until if until is not None else c.index[-1],
+                                               time_stop=c.index[-1] + pd.Timedelta("3min"))
+
+
+def test_limit_fills_on_retest_at_the_limit_price():
+    # breakout candle 0 closed at 101; buy limit 100, stop 99 -> TP1 101, TP2 102.
+    c = candles([[100, 101, 100, 101], [101, 101.5, 100.6, 101.2], [101.2, 101.3, 99.8, 100.5],
+                 [100.5, 102.5, 100.4, 102.4], [102.4, 102.4, 102.4, 102.4]])
+    t = SessionBacktester(c, limit_signal(c, 100.0), starting_cash=100_000, max_leverage=100, maker_fee_pct=0,
+                          taker_fee_pct=0, slippage_pct=0, funding_pct_8h=0).run()["trades"]
+    r = t.iloc[0]
+    assert r["entry"] == 100.0 and r["entry_time"] == c.index[2]
+    assert r["reason"] == "target" and r["r"] == pytest.approx(1.5)
+
+
+def test_limit_no_target_on_fill_candle_but_stop_counts():
+    # fill candle also spans the target: no target there. Next candle hits the stop -> -1R.
+    c = candles([[100, 101, 100, 101], [101, 102.5, 99.9, 100.2], [100.2, 100.3, 98.5, 98.6],
+                 [98.6, 98.6, 98.6, 98.6]])
+    t = SessionBacktester(c, limit_signal(c, 100.0), starting_cash=100_000, max_leverage=100, maker_fee_pct=0,
+                          taker_fee_pct=0, slippage_pct=0, funding_pct_8h=0).run()["trades"]
+    assert t.iloc[0]["reason"] == "stop" and t.iloc[0]["r"] == pytest.approx(-1.0)
+
+
+def test_limit_not_filled_is_skipped():
+    c = candles([[100, 101, 100, 101], [101, 102, 100.5, 101.8], [101.8, 103, 101.5, 102.9],
+                 [102.9, 103, 102.5, 102.6]])
+    res = SessionBacktester(c, limit_signal(c, 100.0, until=c.index[3])).run()
+    assert res["trades"].empty and res["skipped"]["reason"].iloc[0] == "limit not filled"
