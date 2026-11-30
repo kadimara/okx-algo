@@ -154,3 +154,90 @@ def plot_trade(df: pd.DataFrame, sig: dict, trade: dict, path: Path, title: str)
     fig.tight_layout()
     fig.savefig(path)
     plt.close(fig)
+
+
+def _draw_candles(ax, seg, width=0.7):
+    x = np.arange(len(seg))
+    up = (seg["close"] >= seg["open"]).to_numpy()
+    lo, hi = seg["low"].to_numpy(), seg["high"].to_numpy()
+    body_lo = seg[["open", "close"]].min(axis=1).to_numpy()
+    body = (seg["close"] - seg["open"]).abs().clip(lower=1e-6).to_numpy()
+    for colr, m in (("#2a9d8f", up), ("#e76f51", ~up)):
+        ax.vlines(x[m], lo[m], hi[m], color=colr, lw=0.8)
+        ax.bar(x[m], body[m], bottom=body_lo[m], width=width, color=colr, lw=0)
+    return x
+
+
+def _time_ticks(ax, seg, n=8, fmt="%d %b %H:%M"):
+    x = np.arange(len(seg))
+    ticks = x[::max(1, len(x) // n)]
+    ax.set_xticks(ticks)
+    ax.set_xticklabels([seg.index[i].tz_convert(CET).strftime(fmt) for i in ticks], fontsize=7, rotation=0)
+
+
+def plot_trade_htf(df, sig: dict, trade: dict, path: Path, title: str,
+                   days_1h: int = 6, days_4h: int = 30, ema_len: int = 20):
+    """Top: the 3m trade with its levels. Bottom: 1h (with EMA) and 4h context, plus 12h / 3 days after the trade day.
+    The shaded part of the HTF charts is after the entry (hindsight, for reference only)."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    agg = {"open": "first", "high": "max", "low": "min", "close": "last"}
+    entry_t, exit_t = pd.Timestamp(trade["entry_time"]), pd.Timestamp(trade["exit_time"])
+    day_end = pd.Timestamp(sig["time_stop"]).tz_convert(CET).normalize() + pd.Timedelta("1D")
+    fig = plt.figure(figsize=(16, 10), dpi=110)
+    gs = fig.add_gridspec(2, 2, height_ratios=[1.15, 1], hspace=0.32, wspace=0.12)
+    ax3, ax1, ax4 = fig.add_subplot(gs[0, :]), fig.add_subplot(gs[1, 0]), fig.add_subplot(gs[1, 1])
+
+    # ---- 3m trade chart
+    seg = df.loc[pd.Timestamp(sig["plot_from"]):pd.Timestamp(sig["time_stop"]) + pd.Timedelta("15min")]
+    _draw_candles(ax3, seg)
+    xi = lambda s, t: int(np.searchsorted(s.index.as_unit("ns").asi8, pd.Timestamp(t).value))
+    styles = {"or_high": ("#264653", "-"), "or_low": ("#264653", "-"), "asia_high": ("#8d99ae", "--"),
+              "asia_low": ("#8d99ae", "--"), "london_high": ("#264653", "-"), "london_low": ("#264653", "-"),
+              "london_mid": ("#8d99ae", ":")}
+    levels = {k[3:]: v for k, v in sig.items() if k.startswith("lv_") and k[3:] in styles and np.isfinite(v)}
+    for k, v in levels.items():
+        colr, ls = styles[k]
+        ax3.axhline(v, color=colr, ls=ls, lw=1)
+        ax3.text(0, v, " " + k.replace("_", " "), va="bottom", fontsize=8, color=colr)
+    e0, e1 = xi(seg, entry_t), xi(seg, exit_t)
+    for lvl, colr, lab in ((trade["entry"], "#1d3557", "entry"), (trade["stop"], "#e63946", "stop"),
+                           (trade["tp1"], "#52b788", "TP1"), (trade["target"], "#2d6a4f", "target")):
+        ax3.hlines(lvl, e0, max(e1, e0 + 3), color=colr, lw=1.6)
+        ax3.text(max(e1, e0 + 3), lvl, f" {lab} {lvl:,.0f}", va="center", fontsize=8, color=colr)
+    ax3.axvline(e0, color="#1d3557", lw=0.8, ls=":")
+    ax3.axvline(e1, color="#6c757d", lw=0.8, ls=":")
+    _time_ticks(ax3, seg, 10, "%H:%M")
+    ax3.set_title("3m - the trade (times CET)", fontsize=9, loc="left")
+    ax3.grid(alpha=0.2)
+
+    # ---- 1h and 4h context
+    for ax, rule, days, after in ((ax1, "1h", days_1h, "12h"), (ax4, "4h", days_4h, "3D")):
+        start = day_end - pd.Timedelta(days=days)
+        stop_t = day_end + pd.Timedelta(after)
+        bars = df.loc[start:stop_t - pd.Timedelta("1ns")].resample(rule).agg(agg).dropna()
+        x = _draw_candles(ax, bars, 0.65)
+        if rule == "1h":
+            hist = df.loc[start - pd.Timedelta(days=10):stop_t - pd.Timedelta("1ns"), "close"].resample("1h").last().dropna()
+            ema = hist.ewm(span=ema_len, adjust=False).mean().reindex(bars.index)
+            ax.plot(x, ema.to_numpy(), color="#6d597a", lw=1.1, label=f"EMA{ema_len}")
+            ax.legend(loc="upper left", fontsize=7, frameon=False)
+        ie = xi(bars, entry_t.floor(rule))
+        ax.axvspan(ie - 0.5, len(bars) - 0.5, color="#adb5bd", alpha=0.18, lw=0)
+        side_up = trade["side"] == "long"
+        ax.scatter([ie], [trade["entry"]], marker="^" if side_up else "v", s=90, zorder=5,
+                   color="#1d3557", edgecolor="white")
+        for k in ("or_high", "or_low", "london_high", "london_low"):
+            if k in levels:
+                ax.hlines(levels[k], max(0, ie - (24 if rule == "1h" else 6)), len(bars) - 1,
+                          color="#264653", lw=0.9, ls="-")
+        ax.hlines(trade["stop"], ie, len(bars) - 1, color="#e63946", lw=0.9)
+        ax.hlines(trade["target"], ie, len(bars) - 1, color="#2d6a4f", lw=0.9)
+        _time_ticks(ax, bars, 6, "%d %b" if rule == "4h" else "%a %d %H:%M")
+        ax.set_title(f"{rule} - last {days} days (shaded = after the entry)", fontsize=9, loc="left")
+        ax.grid(alpha=0.2)
+    fig.suptitle(f"{title}\n{trade['side']} | exit {trade['reason']} | {trade['r']:+.2f}R", fontsize=11)
+    fig.savefig(path, bbox_inches="tight")
+    plt.close(fig)
