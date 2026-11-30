@@ -141,6 +141,10 @@ def main():
 
     # ---------- 3. filters on / off ----------
     say("\n" + "=" * 110 + "\n3. S1 ENTRY TYPE AND VWAP / TREND FILTERS (full period, other parameters default)\n" + "=" * 110)
+    for lb in ("none", "asia", "pd", "either", "both"):
+        st = run(LondonORB(replace(s1.p, level_break=lb), cal).analyze(df))["stats"]
+        st_oos = run(LondonORB(replace(s1.p, level_break=lb), cal).analyze(df), split, t1)["stats"]
+        say(f"  break {lb:<6}: {fmt_stats(st)} | OOS avg {st_oos.get('avg_r', float('nan')):+.3f}R")
     for ent in ("limit", "market"):
         st = run(LondonORB(replace(s1.p, entry=ent), cal).analyze(df))["stats"]
         say(f"  {ent:<6} entry: {fmt_stats(st)}")

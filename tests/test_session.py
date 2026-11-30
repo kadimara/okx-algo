@@ -239,3 +239,22 @@ def test_limit_not_filled_is_skipped():
                  [102.9, 103, 102.5, 102.6]])
     res = SessionBacktester(c, limit_signal(c, 100.0, until=c.index[3])).run()
     assert res["trades"].empty and res["skipped"]["reason"].iloc[0] == "limit not filled"
+
+
+@pytest.mark.parametrize("mode", ["asia", "pd", "either", "both"])
+def test_breakout_also_breaks_asia_or_previous_day(data, mode):
+    sig = LondonORB(LondonORBParams(atr_min=0.0, atr_max=99, use_vwap=False, trend="none",
+                                    level_break=mode, skip_fomc=False)).analyze(data)
+    for s in sig.itertuples():
+        close = data["close"].iloc[s.sig_i]
+        side = s.side
+        beyond = lambda lv: side * (close - lv) > 0
+        asia = s.lv_asia_high if side == 1 else s.lv_asia_low
+        pd_lv = s.lv_pd_high if side == 1 else s.lv_pd_low
+        need = {"asia": beyond(asia), "pd": beyond(pd_lv), "either": beyond(asia) or beyond(pd_lv),
+                "both": beyond(asia) and beyond(pd_lv)}[mode]
+        assert need and beyond(s.lv_or_high if side == 1 else s.lv_or_low)
+        # previous trading day = the UTC day before, Friday for a Monday
+        prev = (pd.Timestamp(s.day) - pd.offsets.BDay(1)).tz_localize("UTC")
+        day = data.loc[prev:prev + pd.Timedelta("1D") - pd.Timedelta("1ns")]
+        assert s.lv_pd_high == day["high"].max() and s.lv_pd_low == day["low"].min()

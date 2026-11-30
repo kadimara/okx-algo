@@ -132,7 +132,8 @@ def plot_trade(df: pd.DataFrame, sig: dict, trade: dict, path: Path, title: str)
 
     styles = {"or_high": ("#264653", "-"), "or_low": ("#264653", "-"), "asia_high": ("#8d99ae", "--"),
               "asia_low": ("#8d99ae", "--"), "london_high": ("#264653", "-"), "london_low": ("#264653", "-"),
-              "london_mid": ("#8d99ae", ":")}
+              "london_mid": ("#8d99ae", ":"),
+              "pd_high": ("#bc6c25", "-."), "pd_low": ("#bc6c25", "-.")}
     for k, v in sig.items():
         if k.startswith("lv_") and k[3:] in styles and np.isfinite(v):
             colr, ls = styles[k[3:]]
@@ -198,7 +199,8 @@ def plot_trade_htf(df, sig: dict, trade: dict, path: Path, title: str,
     xi = lambda s, t: int(np.searchsorted(s.index.as_unit("ns").asi8, pd.Timestamp(t).value))
     styles = {"or_high": ("#264653", "-"), "or_low": ("#264653", "-"), "asia_high": ("#8d99ae", "--"),
               "asia_low": ("#8d99ae", "--"), "london_high": ("#264653", "-"), "london_low": ("#264653", "-"),
-              "london_mid": ("#8d99ae", ":")}
+              "london_mid": ("#8d99ae", ":"),
+              "pd_high": ("#bc6c25", "-."), "pd_low": ("#bc6c25", "-.")}
     levels = {k[3:]: v for k, v in sig.items() if k.startswith("lv_") and k[3:] in styles and np.isfinite(v)}
     for k, v in levels.items():
         colr, ls = styles[k]

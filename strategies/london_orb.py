@@ -13,6 +13,10 @@ Strategy 1: London Opening Range Breakout (3m candles).
                 "none" = no trend filter. Fill at the next candle's open (engine).
                 first_break_only=True: if that first close outside fails a filter, no trade
                 that day; False: keep looking for a close that passes all filters.
+  Level break   level_break: the breakout must also break the Asian range and/or the previous
+                trading day's high / low (UTC day; Monday uses Friday). The trigger line is then
+                the farthest of the OR line and the required level(s):
+                "none" = OR only, "asia", "pd", "either" = Asia OR previous day (default), "both".
   Entry type    entry="limit" (default): after that close, a limit order on the broken OR line
                 (buy at the OR high / sell at the OR low), valid until 10:30 London; no retest = no
                 trade. entry="market": fill at the next candle's open.
@@ -38,9 +42,10 @@ class LondonORBParams:
     atr_min: float = 0.10
     atr_max: float = 0.40
     use_vwap: bool = True
-    entry: str = "limit"            # "limit" = buy/sell limit on the broken OR line after the breakout
+    entry: str = "limit"            # "limit" = buy/sell limit on the broken trigger line after the breakout
                                     # close (valid until entry_end), "market" = next candle's open
     trend: str = "sma_h"            # "sma_h", "sma_d", "ema_1h" or "none"
+    level_break: str = "either"     # "none", "asia", "pd", "either", "both"
     first_break_only: bool = True
     stop_mode: str = "mid"          # "mid" or "opposite"
     tp1_r: float = 1.0
@@ -67,7 +72,7 @@ class LondonORB:
         p = self.p
         return (f"{self.name} (OR {p.or_minutes}m, ATR {p.atr_min:.2f}-{p.atr_max:.2f}, "
                 f"vwap {'on' if p.use_vwap else 'off'}, trend {p.trend}, "
-                f"{p.entry} entry, stop {p.stop_mode}, target {p.target_r}R)")
+                f"break {p.level_break}, {p.entry} entry, stop {p.stop_mode}, target {p.target_r}R)")
 
     def analyze(self, df: pd.DataFrame) -> pd.DataFrame:
         """df: 3m candles with vwap, atr_d, ema_1h, sma_d, sma_h columns (session_tools.add_indicators)."""
@@ -83,6 +88,18 @@ class LondonORB:
         fomc = self.cal.get("FOMC", set())
         idx = lambda t: int(np.searchsorted(tn, t.value))
         or_end = plus_minutes(p.or_start, p.or_minutes)
+        if p.level_break not in ("none", "asia", "pd", "either", "both"):
+            raise ValueError("level_break must be none, asia, pd, either or both")
+        daily = df.resample("1D").agg({"high": "max", "low": "min"})   # UTC days
+        prev_bday = lambda d: (pd.Timestamp(d) - pd.offsets.BDay(1)).tz_localize("UTC")
+
+        def trigger_line(side, base, asia, pdl):
+            """Farthest of the OR line and the required level(s), in the breakout direction."""
+            far = max if side == 1 else min
+            near = min if side == 1 else max
+            lv = {"none": None, "asia": asia, "pd": pdl,
+                  "either": near(asia, pdl), "both": far(asia, pdl)}[p.level_break]
+            return base if lv is None or not np.isfinite(lv) else far(base, lv)
 
         rows = []
         days = pd.date_range(df.index[0].date(), df.index[-1].date(), freq="B" if p.skip_weekends else "D")
@@ -100,6 +117,10 @@ class LondonORB:
             if ia1 - ia0 != (a1 - a0) // bar or ir1 - ir0 != (r1 - r0) // bar or ie1 - ir1 != (e1 - r1) // bar:
                 continue
             ah, al = h[ia0:ia1].max(), l[ia0:ia1].min()
+            pk = prev_bday(d)
+            pdh, pdl = (daily.at[pk, "high"], daily.at[pk, "low"]) if pk in daily.index else (np.nan, np.nan)
+            if p.level_break in ("pd", "either", "both") and not np.isfinite(pdh):
+                continue
             orh, orl = h[ir0:ir1].max(), l[ir0:ir1].min()
             a = atr[ir1 - 1]                      # known at the close of the OR
             if not np.isfinite(a) or a <= 0:
@@ -107,8 +128,9 @@ class LondonORB:
             ratio = (orh - orl) / a
             if ratio < p.atr_min or ratio > p.atr_max:
                 continue
+            up_line, dn_line = trigger_line(1, orh, ah, pdh), trigger_line(-1, orl, al, pdl)
             for j in range(ir1, ie1):
-                up, dn = c[j] > orh, c[j] < orl
+                up, dn = c[j] > up_line, c[j] < dn_line
                 if not (up or dn):
                     continue
                 side = 1 if up else -1
@@ -130,9 +152,10 @@ class LondonORB:
                     "tp2_r": p.target_r,
                     "tp2_level": (ah if side == 1 else al) if p.use_asia_target else np.nan,
                     "time_stop": flat, "atr_d": a, "or_atr": ratio,
-                    "limit_price": (orh if side == 1 else orl) if p.entry == "limit" else np.nan,
+                    "limit_price": (up_line if side == 1 else dn_line) if p.entry == "limit" else np.nan,
                     "limit_until": e1,
                     "lv_or_high": orh, "lv_or_low": orl, "lv_asia_high": ah, "lv_asia_low": al,
+                    "lv_pd_high": pdh, "lv_pd_low": pdl, "trigger_line": up_line if side == 1 else dn_line,
                     "lv_vwap": vwap[j], "lv_trend": trend[j],
                     "plot_from": a0,
                 })
