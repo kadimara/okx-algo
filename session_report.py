@@ -142,6 +142,8 @@ def plot_trade(df: pd.DataFrame, sig: dict, trade: dict, path: Path, title: str)
     e0, e1 = xi(trade["entry_time"]), xi(trade["exit_time"])
     for lvl, colr, lab in ((trade["entry"], "#1d3557", "entry"), (trade["stop"], "#e63946", "stop"),
                            (trade["tp1"], "#52b788", "TP1"), (trade["target"], "#2d6a4f", "target")):
+        if lab == "TP1" and np.isclose(lvl, trade["target"]):      # single target: one line only
+            continue
         ax.hlines(lvl, e0, max(e1, e0 + 3), color=colr, lw=1.6)
         ax.text(max(e1, e0 + 3), lvl, f" {lab} {lvl:,.0f}", va="center", fontsize=8, color=colr)
     ax.axvline(e0, color="#1d3557", lw=0.8, ls=":")
@@ -211,6 +213,8 @@ def plot_trade_htf(df, sig: dict, trade: dict, path: Path, title: str,
     e0, e1 = xi(seg, entry_t), xi(seg, exit_t)
     for lvl, colr, lab in ((trade["entry"], "#1d3557", "entry"), (trade["stop"], "#e63946", "stop"),
                            (trade["tp1"], "#52b788", "TP1"), (trade["target"], "#2d6a4f", "target")):
+        if lab == "TP1" and np.isclose(lvl, trade["target"]):      # single target: one line only
+            continue
         ax3.hlines(lvl, e0, max(e1, e0 + 3), color=colr, lw=1.6)
         ax3.text(max(e1, e0 + 3), lvl, f" {lab} {lvl:,.0f}", va="center", fontsize=8, color=colr)
     ax3.axvline(e0, color="#1d3557", lw=0.8, ls=":")
