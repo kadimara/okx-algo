@@ -93,7 +93,7 @@ def test_indicators_have_no_lookahead():
     full = add_indicators(df)
     for cut in (df.index[5000], df.index[7777], df.index[12000]):
         part = add_indicators(df.loc[:cut])
-        for col in ("vwap", "atr_d", "ema_1h", "sma_d"):
+        for col in ("vwap", "atr_d", "ema_1h", "sma_d", "sma_h"):
             a, b = full.loc[:cut, col], part[col]
             m = a.notna() & b.notna()
             assert np.allclose(a[m], b[m]), col

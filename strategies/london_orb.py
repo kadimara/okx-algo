@@ -7,8 +7,9 @@ Strategy 1: London Opening Range Breakout (3m candles).
                 (ATR of completed UTC days only)
   Entry         first 3m candle that CLOSES outside the OR, closing between the OR end
                 and 10:30 London. Long: close > OR high and > session VWAP and above the
-                trend line. Short mirrored. Trend line (trend): "sma_d" = SMA of the last 14
-                completed daily closes (default), "ema_1h" = EMA20 of completed 1h closes,
+                trend line. Short mirrored. Trend line (trend): "sma_h" = SMA of the last 336
+                completed 1h closes = 14 days (default), "sma_d" = SMA of the last 14
+                completed daily closes, "ema_1h" = EMA20 of completed 1h closes,
                 "none" = no trend filter. Fill at the next candle's open (engine).
                 first_break_only=True: if that first close outside fails a filter, no trade
                 that day; False: keep looking for a close that passes all filters.
@@ -34,7 +35,7 @@ class LondonORBParams:
     atr_min: float = 0.10
     atr_max: float = 0.40
     use_vwap: bool = True
-    trend: str = "sma_d"            # "sma_d", "ema_1h" or "none"
+    trend: str = "sma_h"            # "sma_h", "sma_d", "ema_1h" or "none"
     first_break_only: bool = True
     stop_mode: str = "mid"          # "mid" or "opposite"
     tp1_r: float = 1.0
@@ -64,13 +65,13 @@ class LondonORB:
                 f"stop {p.stop_mode}, target {p.target_r}R)")
 
     def analyze(self, df: pd.DataFrame) -> pd.DataFrame:
-        """df: 3m candles with vwap, atr_d, ema_1h, sma_d columns (session_tools.add_indicators)."""
+        """df: 3m candles with vwap, atr_d, ema_1h, sma_d, sma_h columns (session_tools.add_indicators)."""
         p = self.p
         tn = df.index.as_unit("ns").asi8
         o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
         vwap, atr = (df[k].to_numpy(float) for k in ("vwap", "atr_d"))
-        if p.trend not in ("sma_d", "ema_1h", "none"):
-            raise ValueError("trend must be sma_d, ema_1h or none")
+        if p.trend not in ("sma_h", "sma_d", "ema_1h", "none"):
+            raise ValueError("trend must be sma_h, sma_d, ema_1h or none")
         trend = df[p.trend].to_numpy(float) if p.trend != "none" else np.full(len(df), np.nan)
         bar = bar_length(df)
         end_close = df.index[-1] + bar

@@ -139,7 +139,7 @@ def main():
 
     # ---------- 3. filters on / off ----------
     say("\n" + "=" * 110 + "\n3. S1 VWAP / TREND FILTERS (full period, other parameters default)\n" + "=" * 110)
-    for vw, tr, fb in itertools.product((True, False), ("sma_d", "ema_1h", "none"), (True, False)):
+    for vw, tr, fb in itertools.product((True, False), ("sma_h", "sma_d", "ema_1h", "none"), (True, False)):
         p = replace(s1.p, use_vwap=vw, trend=tr, first_break_only=fb)
         st = run(LondonORB(p, cal).analyze(df))["stats"]
         say(f"  vwap {'on ' if vw else 'off'} trend {tr:<6} "

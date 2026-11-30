@@ -11,6 +11,7 @@ Indicators are lookahead-free when used at a candle's CLOSE:
   daily_atr     - Wilder ATR(14) of UTC daily bars; a day's value is only visible after that day closed
   ema_1h        - EMA(20) of 1h closes; an hour's value is only visible after that hour closed
   sma_d         - SMA(14) of UTC daily closes; a day's close is only used after that day closed
+  sma_h         - SMA(336) of 1h closes (14 days x 24h); an hour's close is only used after that hour closed
 """
 from pathlib import Path
 
@@ -96,12 +97,21 @@ def sma_daily(df: pd.DataFrame, length: int = 14) -> pd.Series:
     return _known_at_close(sma, pd.Timedelta("1D"), df).rename("sma_d")
 
 
+def sma_hourly(df: pd.DataFrame, hours: int = 336) -> pd.Series:
+    """SMA of the last `hours` completed 1h closes (default 14 days)."""
+    h = df["close"].resample("1h").last().dropna()
+    if h.index[-1] + pd.Timedelta("1h") > df.index[-1] + bar_length(df):
+        h = h.iloc[:-1]
+    return _known_at_close(h.rolling(hours).mean(), pd.Timedelta("1h"), df).rename("sma_h")
+
+
 def add_indicators(df: pd.DataFrame, atr_len: int = 14, ema_len: int = 20, sma_days: int = 14) -> pd.DataFrame:
     out = df.copy()
     out["vwap"] = session_vwap(df)
     out["atr_d"] = daily_atr(df, atr_len)
     out["ema_1h"] = ema_1h(df, ema_len)
     out["sma_d"] = sma_daily(df, sma_days)
+    out["sma_h"] = sma_hourly(df, sma_days * 24)
     return out
 
 

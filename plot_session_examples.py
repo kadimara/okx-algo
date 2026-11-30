@@ -1,5 +1,5 @@
 """
-Example trades with the higher-timeframe picture: 3m trade + the 1h chart (with the 14-day SMA) of the last 7 days, left 40% / right 60%.
+Example trades with the higher-timeframe picture: 3m trade + the 1h chart (with the S1 trend line) of the last 7 days, left 40% / right 60%.
 
   python plot_session_examples.py                 # S1, 6 examples (2 targets, 2 stops, 2 other)
   python plot_session_examples.py --strategy s2 --per-reason 1
@@ -41,7 +41,8 @@ def main():
             when = pd.Timestamp(tr["entry_time"]).tz_convert(CET)
             path = out / f"{args.strategy}_{when:%Y-%m-%d}_{tr['reason']}.png"
             plot_trade_htf(df, by_time.loc[tr["signal_time"]].to_dict(), tr.to_dict(), path,
-                           f"{strat.describe()} | {when:%a %Y-%m-%d %H:%M} CET")
+                           f"{strat.describe()} | {when:%a %Y-%m-%d %H:%M} CET",
+                           trend_col=getattr(strat.p, "trend", "sma_h"))
             print(path)
 
 

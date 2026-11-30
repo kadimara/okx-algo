@@ -176,7 +176,7 @@ def _time_ticks(ax, seg, n=8, fmt="%d %b %H:%M"):
 
 
 def plot_trade_htf(df, sig: dict, trade: dict, path: Path, title: str,
-                   htf=(("1h", 7, "1D"),), ema_len: int = 20, widths=(2, 3)):
+                   htf=(("1h", 7, "1D"),), ema_len: int = 20, widths=(2, 3), trend_col: str = "sma_h"):
     """Left (40%): one panel per (rule, days back, time after the trade day) in htf, default the 1h of the
     last 7 days with the 14-day SMA used by S1. Right (60%): the 3m trade with its levels.
     The shaded part of the HTF charts is after the entry (hindsight, for reference only)."""
@@ -222,9 +222,11 @@ def plot_trade_htf(df, sig: dict, trade: dict, path: Path, title: str,
         bars = df.loc[start:stop_t - pd.Timedelta("1ns")].resample(rule).agg(agg).dropna()
         x = _draw_candles(ax, bars, 0.65)
         if rule == "1h":
-            if "sma_d" in df:                    # the S1 trend line: 14-day SMA, as known at each hour's close
-                line = df.loc[start:stop_t - pd.Timedelta("1ns"), "sma_d"].resample("1h").last().reindex(bars.index)
-                ax.plot(x, line.to_numpy(), color="#6d597a", lw=1.3, label="SMA 14 days", drawstyle="steps-post")
+            labels = {"sma_h": "SMA 336h (14 days)", "sma_d": "SMA 14 daily closes", "ema_1h": "EMA20 1h"}
+            if trend_col in df:                  # the S1 trend line, as known at each hour's close
+                line = df.loc[start:stop_t - pd.Timedelta("1ns"), trend_col].resample("1h").last().reindex(bars.index)
+                ax.plot(x, line.to_numpy(), color="#6d597a", lw=1.3, label=labels.get(trend_col, trend_col),
+                        drawstyle="steps-post" if trend_col == "sma_d" else "default")
             ax.legend(loc="upper left", fontsize=7, frameon=False)
         ie = xi(bars, entry_t.floor(rule))
         ax.axvspan(ie - 0.5, len(bars) - 0.5, color="#adb5bd", alpha=0.18, lw=0)
