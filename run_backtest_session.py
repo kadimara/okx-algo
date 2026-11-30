@@ -107,9 +107,9 @@ def main():
         main_res["Combined S1 + S2"]["skipped"].to_csv(OUT / "session_skipped.csv", index=False)
 
     # ---------- 2. parameter sweep ----------
-    say("\n" + "=" * 110 + "\n2. PARAMETER SWEEP (full period; S1: OR length x ATR bounds x target R)\n" + "=" * 110)
+    say("\n" + "=" * 110 + "\n2. PARAMETER SWEEP (full period; S1: OR length x ATR bounds x take-profit R)\n" + "=" * 110)
     rows = []
-    grid1 = list(itertools.product((15, 30, 45), (0.05, 0.10, 0.15), (0.30, 0.40, 0.60), (1.5, 2.0, 3.0)))
+    grid1 = list(itertools.product((15, 30, 45), (0.05, 0.10, 0.15), (0.30, 0.40, 0.60), (2.0, 3.0, 4.0)))
     sigs1 = {}
     for orm, amin, amax, tr in grid1:
         p = replace(s1.p, or_minutes=orm, atr_min=amin, atr_max=amax, target_r=tr)
@@ -141,6 +141,13 @@ def main():
 
     # ---------- 3. filters on / off ----------
     say("\n" + "=" * 110 + "\n3. S1 ENTRY TYPE AND VWAP / TREND FILTERS (full period, other parameters default)\n" + "=" * 110)
+    for k, on, fb in itertools.product((0.0, 1.0, 1.5, 2.0), ("range", "body"), (True, False)):
+        if k == 0 and (on == "body" or not fb):
+            continue
+        sig_k = LondonORB(replace(s1.p, strength=k, strength_on=on, first_break_only=fb), cal).analyze(df)
+        st, st_oos = run(sig_k)["stats"], run(sig_k, split, t1)["stats"]
+        say(f"  strength {k:g}x {on:<5} {'first break only ' if fb else 'first strong break'}: "
+            f"{fmt_stats(st)} | OOS avg {st_oos.get('avg_r', float('nan')):+.3f}R")
     for lb in ("none", "asia", "pd", "either", "both"):
         st = run(LondonORB(replace(s1.p, level_break=lb), cal).analyze(df))["stats"]
         st_oos = run(LondonORB(replace(s1.p, level_break=lb), cal).analyze(df), split, t1)["stats"]
@@ -175,7 +182,7 @@ def main():
         scored.sort(key=lambda x: x[0], reverse=True)
         _, k, st_is = scored[0]
         st_oos = run(sigs[k], split, t1)["stats"]
-        dflt = (30, 0.10, 0.40, 2.0) if label == "S1" else (20.0, "day", 0.5)
+        dflt = (30, 0.10, 0.40, 3.0) if label == "S1" else (20.0, "day", 0.5)
         best[label] = sigs[k]
         say(f"\n{label} tuned on IS: {dict(zip(keys, k))}")
         say(f"  IS : {fmt_stats(st_is)}")

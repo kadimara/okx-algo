@@ -9,7 +9,7 @@ what those strategies need:
     high does (limit_through: price must trade that many USD beyond it, for queue risk); maker fee,
     no slippage; cancelled if not filled before limit_until. On the fill
     candle the stop can be hit, the targets not (we can't know whether they came before the fill)
-  - a partial exit at TP1 (tp1_frac), then the stop moves to break-even (the entry fill)
+  - a partial exit at TP1 (tp1_frac; 1.0 = one single target, no break-even), then the stop moves to break-even (the entry fill)
     from the NEXT candle on: inside one candle we can't know the order of the moves
   - a final target, and a time stop per trade (market exit at the close of the last candle
     before the time stop)
@@ -125,12 +125,12 @@ class SessionBacktester(FuturesBacktester):
                 reason = "entry beyond the stop"
             elif side * (tp1 - fill) <= 0:
                 reason = "entry beyond TP1"
-            elif not cands:
+            elif not cands and s.tp1_frac < 1:
                 reason = "no final target beyond TP1"
             if reason:
                 skipped.append({"strategy": s.strategy, "signal_time": s.signal_time, "reason": reason})
                 continue
-            tp2 = min(cands, key=lambda x: side * (x - fill))
+            tp2 = tp1 if s.tp1_frac >= 1 else min(cands, key=lambda x: side * (x - fill))
 
             size_on = cash if self.compound else self.cash0
             n = math.floor(size_on * self.risk / risk / self.contract + 1e-9)
@@ -173,6 +173,10 @@ class SessionBacktester(FuturesBacktester):
                     fees += q1 * px * self.maker
                     rem -= q1
                     tp1_hit, be_next = True, True
+                    if rem <= 1e-12:                      # single target: everything closed at TP1
+                        exit_px, exit_j, why = px, k, "target"
+                        rem = 0.0
+                        break
                 if tp1_hit and hit(tp2, k) and not (is_limit and k == e):
                     gap = (o[k] >= tp2) if long else (o[k] <= tp2)
                     px = o[k] if gap else tp2

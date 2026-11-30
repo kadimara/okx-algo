@@ -258,3 +258,26 @@ def test_breakout_also_breaks_asia_or_previous_day(data, mode):
         prev = (pd.Timestamp(s.day) - pd.offsets.BDay(1)).tz_localize("UTC")
         day = data.loc[prev:prev + pd.Timedelta("1D") - pd.Timedelta("1ns")]
         assert s.lv_pd_high == day["high"].max() and s.lv_pd_low == day["low"].min()
+
+
+def test_breakout_candle_strength(data):
+    st = LondonORB(LondonORBParams(atr_min=0.0, atr_max=99, use_vwap=False, trend="none", level_break="none",
+                                   strength=1.5, skip_fomc=False))
+    sig = st.analyze(data)
+    assert len(sig) > 0
+    for s in sig.itertuples():
+        j = s.sig_i
+        rng = data["high"].iloc[j] - data["low"].iloc[j]
+        assert rng >= 1.5 * data["atr_3m"].iloc[j - 1]
+
+
+def test_single_target_exits_everything_without_break_even():
+    # long 100, stop 99, one target at 3R = 103 (tp1_frac 1.0): reaches 102 then 103
+    c = candles([[100, 100, 100, 100], [100, 102, 99.5, 101.5], [101.5, 103.2, 101, 103], [103, 103, 103, 103]])
+    sig = signal(tp1_r=3.0, tp2_r=3.0, frac=1.0)
+    t = engine(c, sig)
+    assert t.iloc[0]["reason"] == "target" and t.iloc[0]["r"] == pytest.approx(3.0)
+    # falls back to 99 after 2R: no break-even in single-target mode -> full stop
+    c2 = candles([[100, 100, 100, 100], [100, 102, 99.5, 101.5], [101.5, 101.6, 98.9, 99], [99, 99, 99, 99]])
+    t2 = engine(c2, sig)
+    assert t2.iloc[0]["reason"] == "stop" and t2.iloc[0]["r"] == pytest.approx(-1.0)

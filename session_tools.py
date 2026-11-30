@@ -11,6 +11,7 @@ Indicators are lookahead-free when used at a candle's CLOSE:
   daily_atr     - Wilder ATR(14) of UTC daily bars; a day's value is only visible after that day closed
   ema_1h        - EMA(20) of 1h closes; an hour's value is only visible after that hour closed
   sma_d         - SMA(14) of UTC daily closes; a day's close is only used after that day closed
+  atr_3m        - Wilder ATR(14) of the 3m candles themselves (includes the candle it is on)
   sma_h         - SMA(336) of 1h closes (14 days x 24h); an hour's close is only used after that hour closed
 """
 from pathlib import Path
@@ -112,6 +113,7 @@ def add_indicators(df: pd.DataFrame, atr_len: int = 14, ema_len: int = 20, sma_d
     out["ema_1h"] = ema_1h(df, ema_len)
     out["sma_d"] = sma_daily(df, sma_days)
     out["sma_h"] = sma_hourly(df, sma_days * 24)
+    out["atr_3m"] = wilder_atr(df, atr_len)
     return out
 
 
