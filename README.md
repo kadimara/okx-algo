@@ -12,7 +12,8 @@ session_tools.py       session times per timezone (London, New York, CET; daylig
 session_backtester.py  engine: executes a signals table (market or limit entry, stop, partial or
                        single target, break-even, time stop, whole contracts, leverage cap,
                        fees / slippage / funding, daily trade and loss limits)
-btc_chart.py           BTC chart: 1h left (40% width), 3m right (60% width), PNG
+btc_chart.py           BTC chart: 1h left (40% width), 3m right (60% width), PNG, with the
+                       "Sessie H/L v7" lines (Tokyo / London / New York, previous day high / low)
 session_report.py      stats (win rate, avg R, profit factor, max DD, Sharpe, losing streak),
                        breakdowns, trade log in UTC + CET, trade charts (1h context + 3m trade)
 econ_calendar.csv      FOMC / CPI / NFP dates (CPI / NFP after June 2026 still to add)

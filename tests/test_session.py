@@ -188,3 +188,47 @@ def test_single_target_exits_everything_without_break_even():
     c2 = candles([[100, 100, 100, 100], [100, 102, 99.5, 101.5], [101.5, 101.6, 98.9, 99], [99, 99, 99, 99]])
     t2 = engine(c2, sig)
     assert t2.iloc[0]["reason"] == "stop" and t2.iloc[0]["r"] == pytest.approx(-1.0)
+
+
+# ---------------------------------------------------------------- Sessie H/L v7 port
+from session_tools import session_hl  # noqa: E402
+
+
+def _bars(start, n, price=100.0, freq="1h"):
+    idx = pd.date_range(start, periods=n, freq=freq, tz="UTC")
+    return pd.DataFrame({"open": price, "high": price + 1, "low": price - 1, "close": price}, index=idx)
+
+
+def _get(lines, name, kind):
+    return next((l for l in lines if l["name"] == name and l["kind"] == kind), None)
+
+
+def test_session_hl_line_stops_where_price_breaks_it():
+    b = _bars("2024-01-15 00:00", 48)                        # winter: London 08:00-14:30 UTC (NY opens)
+    b.loc["2024-01-15 10:00", "high"] = 120                  # London high
+    b.loc["2024-01-15 20:00", "high"] = 121                  # first candle through it, outside London
+    ln = _get(session_hl(b.loc[:"2024-01-15 23:00"], tol_ticks=0), "london", "high")
+    assert ln["price"] == 120 and ln["t1"] == pd.Timestamp("2024-01-15 10:00", tz="UTC")
+    assert ln["t2"] == pd.Timestamp("2024-01-15 20:00", tz="UTC")
+
+
+def test_session_hl_london_stops_at_new_york_open():
+    b = _bars("2024-01-15 00:00", 24, freq="3min").reindex(
+        pd.date_range("2024-01-15 00:00", "2024-01-15 23:57", freq="3min", tz="UTC")).ffill()
+    b.loc["2024-01-15 14:30", "high"] = 130                  # first NY candle: not London any more
+    b.loc["2024-01-15 14:27", "high"] = 110                  # last London candle
+    lines = session_hl(b, tol_ticks=0)
+    assert _get(lines, "london", "high")["price"] == 110
+    assert _get(lines, "ny", "high")["price"] == 130
+
+
+def test_session_hl_previous_day_and_priority():
+    b = _bars("2024-01-14 00:00", 96)                              # 14 Jan only warms up (as in Pine)
+    b.loc["2024-01-15", "high"] = 105.0                            # day before
+    b.loc["2024-01-16 00:00":"2024-01-16 23:00", "high"] = 150.0   # previous day high
+    b.loc["2024-01-16 15:00", "high"] = 150.1                      # New York high, within 2 ticks of it
+    b.loc["2024-01-17", "high"] = 101                              # nothing breaks 150 today
+    lines = session_hl(b.loc[:"2024-01-17 12:00"])
+    assert _get(lines, "ny", "high")["price"] == 150.1
+    assert _get(lines, "prev_day", "high") is None                # hidden: same price as New York
+    assert _get(lines, "day_before", "high")["price"] == 105      # 15 Jan's high, not broken (17 Jan max 101)

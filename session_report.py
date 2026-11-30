@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from session_tools import CET
+from session_tools import CET, session_hl
 
 WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
@@ -256,11 +256,39 @@ def plot_trade_htf(df, sig: dict, trade: dict, path: Path, title: str,
     plt.close(fig)
 
 
+# Sessie H/L colours as in TradingView; its white lines are dark here (white background)
+SESSION_HL_STYLE = {"ny": ("#4caf50", "-", 1.0, "New York"), "london": ("#ff9800", "-", 1.0, "London"),
+                    "tokyo": ("#2196f3", "-", 1.0, "Tokyo"), "prev_day": ("#212529", "--", 1.0, "previous day"),
+                    "day_before": ("#212529", ":", 0.5, "day before")}
+
+
+def _draw_session_hl(ax, seg: pd.DataFrame, lines: list):
+    """Draw session_hl() lines on a candle chart whose x is the bar position in seg."""
+    ylim = ax.get_ylim()                                 # like TradingView: lines don't rescale the chart
+    t = seg.index.as_unit("ns").asi8
+    right = len(seg) - 0.5
+    seen = set()
+    for ln in lines:
+        x1 = max(-0.5, float(np.searchsorted(t, ln["t1"].value)))
+        x2 = right if ln["t2"] is None else float(np.searchsorted(t, ln["t2"].value))
+        if ln["t2"] is not None and ln["t2"] < seg.index[0]:
+            continue                                     # broken before this chart starts
+        colr, ls, alpha, label = SESSION_HL_STYLE[ln["name"]]
+        on_screen = ylim[0] <= ln["price"] <= ylim[1]
+        ax.hlines(ln["price"], x1, max(x2, x1 + 0.5), color=colr, ls=ls, lw=1.8, alpha=alpha, zorder=4,
+                  label=f"{label} H/L" if on_screen and ln["name"] not in seen else None)
+        if on_screen:
+            seen.add(ln["name"])
+    ax.set_ylim(ylim)
+
+
 def plot_btc_view(df: pd.DataFrame, path: Path, end=None, h1_days: int = 7, m3_hours: int = 12,
-                  title: str = "BTC-USDT perp"):
+                  title: str = "BTC-USDT perp", show_session_hl: bool = True):
     """Two BTC charts side by side. Left (40%): 1h candles of the last h1_days, with EMA20 1h and the
     SMA 336h when present; the shaded part is the window shown on the right. Right (60%): 3m candles of
-    the last m3_hours, with the session VWAP when present. end = last time shown (default: last candle)."""
+    the last m3_hours, with the session VWAP when present. end = last time shown (default: last candle).
+    show_session_hl: the "Sessie H/L v7" lines on both charts, each worked out on that chart's own candles
+    (as TradingView does), using the history in df before the window."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -270,6 +298,7 @@ def plot_btc_view(df: pd.DataFrame, path: Path, end=None, h1_days: int = 7, m3_h
     if end.tzinfo is None:
         end = end.tz_localize("UTC")
     m3_start = end - pd.Timedelta(hours=m3_hours)
+    df = df.loc[:end]
 
     fig = plt.figure(figsize=(20, 7.5), dpi=110)
     gs = fig.add_gridspec(1, 2, width_ratios=[2, 3], wspace=0.08)
@@ -283,6 +312,8 @@ def plot_btc_view(df: pd.DataFrame, path: Path, end=None, h1_days: int = 7, m3_h
         if col in df:
             line = h1[col].resample("1h").last().reindex(bars.index)
             ax1.plot(x, line.to_numpy(), color=colr, lw=1.3, label=lab)
+    if show_session_hl:
+        _draw_session_hl(ax1, bars, session_hl(df.resample("1h").agg(agg).dropna()))
     i0 = int(np.searchsorted(bars.index.as_unit("ns").asi8, m3_start.floor("1h").value))
     ax1.axvspan(i0 - 0.5, len(bars) - 0.5, color="#adb5bd", alpha=0.2, lw=0)
     if ax1.get_legend_handles_labels()[0]:
@@ -296,6 +327,9 @@ def plot_btc_view(df: pd.DataFrame, path: Path, end=None, h1_days: int = 7, m3_h
     x = _draw_candles(ax3, seg)
     if "vwap" in df:
         ax3.plot(x, seg["vwap"].to_numpy(), color="#457b9d", lw=1.2, label="VWAP (00:00 UTC)")
+    if show_session_hl:
+        _draw_session_hl(ax3, seg, session_hl(df.loc[end - pd.Timedelta(days=4):]))
+    if ax3.get_legend_handles_labels()[0]:
         ax3.legend(loc="upper left", fontsize=7, frameon=False)
     last = seg["close"].iloc[-1]
     ax3.axhline(last, color="#1d3557", lw=0.7, ls=":")

@@ -1,5 +1,6 @@
 """
 BTC chart: 1h on the left (40% width), 3m on the right (60% width). Saved as a PNG.
+Both charts show the "Sessie H/L v7" lines (Tokyo / London / New York and previous-day high / low).
 
   python btc_chart.py                              # last candle in data/BTC-USDT-SWAP_3m.csv
   python btc_chart.py --end "2026-11-27 16:00"     # up to a given time (UTC)
@@ -32,6 +33,7 @@ def main():
     ap.add_argument("--end", default=None, help="last time shown, UTC (default: last candle)")
     ap.add_argument("--days", type=int, default=7, help="days on the 1h chart")
     ap.add_argument("--hours", type=int, default=12, help="hours on the 3m chart")
+    ap.add_argument("--no-session-hl", action="store_true", help="hide the Sessie H/L lines")
     ap.add_argument("--out", default="results/btc_chart.png")
     args = ap.parse_args()
 
@@ -42,7 +44,7 @@ def main():
     df = add_indicators(df.loc[df.index[-1] - pd.Timedelta(days=args.days + 15):])
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    plot_btc_view(df, out, h1_days=args.days, m3_hours=args.hours)
+    plot_btc_view(df, out, h1_days=args.days, m3_hours=args.hours, show_session_hl=not args.no_session_hl)
     print(f"Saved {out}")
 
 
