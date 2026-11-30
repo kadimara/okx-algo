@@ -288,7 +288,9 @@ def plot_btc_view(df: pd.DataFrame, path: Path, end=None, h1_days: int = 7, m3_h
     SMA 336h when present; the shaded part is the window shown on the right. Right (60%): 3m candles of
     the last m3_hours, with the session VWAP when present. end = last time shown (default: last candle).
     show_session_hl: the "Sessie H/L v7" lines on both charts, each worked out on that chart's own candles
-    (as TradingView does), using the history in df before the window."""
+    (as TradingView does), using the history in df before the window.
+    Returns the image size and, per chart ("h1", "m3"), the plot area in image pixels (from the top-left)
+    with the prices at its top and bottom edge, so a click on the PNG can be turned into a price."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -301,7 +303,7 @@ def plot_btc_view(df: pd.DataFrame, path: Path, end=None, h1_days: int = 7, m3_h
     df = df.loc[:end]
 
     fig = plt.figure(figsize=(20, 7.5), dpi=110)
-    gs = fig.add_gridspec(1, 2, width_ratios=[2, 3], wspace=0.08)
+    gs = fig.add_gridspec(1, 2, width_ratios=[2, 3], wspace=0.08, left=0.035, right=0.955, top=0.9, bottom=0.07)
     ax1, ax3 = fig.add_subplot(gs[0, 0]), fig.add_subplot(gs[0, 1])
 
     # ---- left: 1h
@@ -342,5 +344,14 @@ def plot_btc_view(df: pd.DataFrame, path: Path, end=None, h1_days: int = 7, m3_h
     now = end + bar_length(df)                           # close of the last candle shown
     fig.suptitle(f"{title} | {now.tz_convert(CET):%a %d %b %Y %H:%M} CET ({now.tz_convert(NEW_YORK):%H:%M} New York)"
                  " | times CET", fontsize=11)
-    fig.savefig(path, bbox_inches="tight")
+    fig.savefig(path)                                    # fixed layout: the pixel map below stays exact
+    w, h = fig.canvas.get_width_height()
+    axes = {}
+    for name, ax in (("h1", ax1), ("m3", ax3)):
+        bb = ax.get_window_extent()
+        lo, hi = ax.get_ylim()
+        axes[name] = {"left": bb.x0, "right": bb.x1, "top": h - bb.y1, "bottom": h - bb.y0,
+                      "price_top": hi, "price_bottom": lo}
     plt.close(fig)
+    return {"width": w, "height": h, "axes": axes, "last_close": float(seg["close"].iloc[-1]),
+            "time": now.isoformat()}
