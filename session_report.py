@@ -254,3 +254,57 @@ def plot_trade_htf(df, sig: dict, trade: dict, path: Path, title: str,
     fig.suptitle(f"{title}\n{trade['side']} | exit {trade['reason']} | {trade['r']:+.2f}R", fontsize=11)
     fig.savefig(path, bbox_inches="tight")
     plt.close(fig)
+
+
+def plot_btc_view(df: pd.DataFrame, path: Path, end=None, h1_days: int = 7, m3_hours: int = 12,
+                  title: str = "BTC-USDT perp"):
+    """Two BTC charts side by side. Left (40%): 1h candles of the last h1_days, with EMA20 1h and the
+    SMA 336h when present; the shaded part is the window shown on the right. Right (60%): 3m candles of
+    the last m3_hours, with the session VWAP when present. end = last time shown (default: last candle)."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    agg = {"open": "first", "high": "max", "low": "min", "close": "last"}
+    end = df.index[-1] if end is None else pd.Timestamp(end)
+    if end.tzinfo is None:
+        end = end.tz_localize("UTC")
+    m3_start = end - pd.Timedelta(hours=m3_hours)
+
+    fig = plt.figure(figsize=(20, 7.5), dpi=110)
+    gs = fig.add_gridspec(1, 2, width_ratios=[2, 3], wspace=0.08)
+    ax1, ax3 = fig.add_subplot(gs[0, 0]), fig.add_subplot(gs[0, 1])
+
+    # ---- left: 1h
+    h1 = df.loc[end - pd.Timedelta(days=h1_days):end]
+    bars = h1.resample("1h").agg(agg).dropna()
+    x = _draw_candles(ax1, bars, 0.65)
+    for col, colr, lab in (("ema_1h", "#f4a261", "EMA20 1h"), ("sma_h", "#6d597a", "SMA 336h (14 days)")):
+        if col in df:
+            line = h1[col].resample("1h").last().reindex(bars.index)
+            ax1.plot(x, line.to_numpy(), color=colr, lw=1.3, label=lab)
+    i0 = int(np.searchsorted(bars.index.as_unit("ns").asi8, m3_start.floor("1h").value))
+    ax1.axvspan(i0 - 0.5, len(bars) - 0.5, color="#adb5bd", alpha=0.2, lw=0)
+    if ax1.get_legend_handles_labels()[0]:
+        ax1.legend(loc="upper left", fontsize=7, frameon=False)
+    _time_ticks(ax1, bars, 6, "%a %d %H:%M")
+    ax1.set_title(f"1h - last {h1_days} days (shaded = 3m window)", fontsize=9, loc="left")
+    ax1.grid(alpha=0.2)
+
+    # ---- right: 3m
+    seg = df.loc[m3_start:end]
+    x = _draw_candles(ax3, seg)
+    if "vwap" in df:
+        ax3.plot(x, seg["vwap"].to_numpy(), color="#457b9d", lw=1.2, label="VWAP (00:00 UTC)")
+        ax3.legend(loc="upper left", fontsize=7, frameon=False)
+    last = seg["close"].iloc[-1]
+    ax3.axhline(last, color="#1d3557", lw=0.7, ls=":")
+    ax3.text(len(seg) - 1, last, f" {last:,.1f}", va="center", fontsize=8, color="#1d3557")
+    ax3.yaxis.tick_right()
+    _time_ticks(ax3, seg, 10, "%H:%M")
+    ax3.set_title(f"3m - last {m3_hours} hours", fontsize=9, loc="left")
+    ax3.grid(alpha=0.2)
+
+    fig.suptitle(f"{title} | {end.tz_convert(CET):%Y-%m-%d %H:%M} CET | times CET", fontsize=11)
+    fig.savefig(path, bbox_inches="tight")
+    plt.close(fig)
