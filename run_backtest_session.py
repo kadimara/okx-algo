@@ -42,7 +42,7 @@ def main():
     ap.add_argument("--cash", type=float, default=10_000)
     ap.add_argument("--risk", type=float, default=1.0, help="%% of equity risked per trade")
     ap.add_argument("--contract", type=float, default=0.1, help="BTC per contract (Micro BTC = 0.1)")
-    ap.add_argument("--max-leverage", type=float, default=10.0)
+    ap.add_argument("--max-leverage", type=float, default=2.0)
     ap.add_argument("--maker-fee", type=float, default=0.02, help="%% on TP1 / target (limit)")
     ap.add_argument("--taker-fee", type=float, default=0.05, help="%% on entry, stops, time stop")
     ap.add_argument("--slippage", type=float, default=0.02, help="%% on market fills")

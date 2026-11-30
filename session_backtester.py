@@ -45,7 +45,7 @@ class SessionTrade(Trade):
 
 class SessionBacktester(FuturesBacktester):
     def __init__(self, candles: pd.DataFrame, signals: pd.DataFrame, starting_cash: float = 10_000,
-                 risk_pct: float = 1.0, contract_size: float = 0.1, max_leverage: float = 10.0,
+                 risk_pct: float = 1.0, contract_size: float = 0.1, max_leverage: float = 2.0,
                  maker_fee_pct: float = 0.02, taker_fee_pct: float = 0.05, slippage_pct: float = 0.02,
                  funding_pct_8h: float = 0.01, max_trades_day: int = 2, max_losses_day: int = 2,
                  compound: bool = False, strategy_name: str = ""):
