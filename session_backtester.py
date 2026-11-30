@@ -1,24 +1,28 @@
 """
-Futures backtest engine for the intraday session strategies (S1 London ORB, S2 NY sweep).
+Futures backtest engine for intraday session strategies on 3m candles (OKX BTC perpetual).
 
-Extends FuturesBacktester (same fee / slippage / funding model and Trade record) with
-what those strategies need:
+A strategy produces a SIGNALS table (one row per trade idea, decided at a candle's close):
+  required  strategy, signal_time, sig_i (index of the signal candle), side (+1 long / -1 short),
+            stop (price), time_stop (UTC timestamp: flat at the close of the last candle before it),
+            tp1_r / tp1_level (first target in R or as a price), tp1_frac (share closed at TP1;
+            1.0 = one single target, no break-even), tp2_r / tp2_level (final target in R or price;
+            the nearest one beyond TP1 is used)
+  optional  limit_price + limit_until (limit entry instead of market), kind (label, e.g. "fade"),
+            atr_d (daily ATR, for the regime breakdown), lv_* (levels drawn on the trade charts)
+
+The engine executes the signals:
   - market entries: a signal at candle i's close fills at candle i+1's open (+ slippage, taker fee)
-  - limit entries (signal has a limit_price and limit_until): a resting order from candle i+1 on;
-    a buy fills when the low reaches the price (at the open if it opened below), a sell when the
-    high does (limit_through: price must trade that many USD beyond it, for queue risk); maker fee,
-    no slippage; cancelled if not filled before limit_until. On the fill
-    candle the stop can be hit, the targets not (we can't know whether they came before the fill)
-  - a partial exit at TP1 (tp1_frac; 1.0 = one single target, no break-even), then the stop moves to break-even (the entry fill)
-    from the NEXT candle on: inside one candle we can't know the order of the moves
-  - a final target, and a time stop per trade (market exit at the close of the last candle
-    before the time stop)
-  - sizing: risk_pct of equity (compound=True) or of the starting balance (compound=False,
-    default, so every run trades the same signals) / stop distance, in whole contracts of contract_size BTC,
-    capped at max_leverage x equity; a trade that rounds to 0 contracts is skipped
+  - limit entries: a resting order from candle i+1 on; a buy fills when the low reaches the price
+    (at the open if it opened below), a sell when the high does (limit_through: price must trade
+    that many USD beyond it, for queue risk); maker fee, no slippage; cancelled at limit_until.
+    On the fill candle the stop can be hit, the targets not (order inside the candle unknown)
+  - a partial exit at TP1, then the stop moves to break-even (the entry fill) from the NEXT candle on
+  - a final target, and a time stop per trade
+  - sizing: risk_pct of the starting balance (or of equity with compound=True) / stop distance,
+    in whole contracts of contract_size BTC, capped at max_leverage x equity; 0 contracts = skipped;
+    a stop closer than min_risk_pct of the entry is skipped (costs would dominate)
   - account rules per day (Amsterdam date): at most max_trades_day trades, none after
-    max_losses_day losing trades
-  - one position at a time (the two strategies' windows never overlap)
+    max_losses_day losing trades; one position at a time
 
 Per candle, in this order:
   1. stop (initial or break-even): if the candle reaches it, the rest exits there (open on a gap).
@@ -26,7 +30,6 @@ Per candle, in this order:
   2. TP1, then the final target in the same candle if it also reaches that.
   3. funding for each 00:00/08:00/16:00 UTC crossed inside the candle (longs pay).
 Fees: market entry, stops and the time stop are taker + slippage; TP1 / target are maker (limit).
-Targets are allowed on the fill candle: a market fill happens at the open, before the candle's range.
 """
 import math
 from dataclasses import asdict, dataclass
@@ -34,12 +37,30 @@ from dataclasses import asdict, dataclass
 import numpy as np
 import pandas as pd
 
-from futures_backtester import FUNDING_MS, FuturesBacktester, Trade
 from session_tools import CET
+
+FUNDING_MS = 8 * 3600 * 1000      # OKX funding every 8h at 00:00 / 08:00 / 16:00 UTC
 
 
 @dataclass
-class SessionTrade(Trade):
+class SessionTrade:
+    side: str
+    entry_time: pd.Timestamp
+    entry: float
+    stop: float
+    target: float
+    exit_time: pd.Timestamp
+    exit: float
+    reason: str                        # target, stop, break-even, time
+    qty: float
+    pnl: float                         # after fees and funding
+    fees: float
+    funding: float
+    r: float                           # pnl in units of the planned risk
+    planned_r: float = float("nan")
+    stop_pct: float = float("nan")     # entry-to-stop distance in % of the entry
+    leverage: float = float("nan")
+    setup: str = ""                    # the signal's kind, or the strategy name
     strategy: str = ""
     contracts: int = 0
     tp1: float = float("nan")
@@ -48,17 +69,19 @@ class SessionTrade(Trade):
     signal_time: pd.Timestamp = None
 
 
-class SessionBacktester(FuturesBacktester):
+class SessionBacktester:
     def __init__(self, candles: pd.DataFrame, signals: pd.DataFrame, starting_cash: float = 10_000,
                  risk_pct: float = 1.0, contract_size: float = 0.1, max_leverage: float = 2.0,
                  maker_fee_pct: float = 0.02, taker_fee_pct: float = 0.05, slippage_pct: float = 0.02,
                  funding_pct_8h: float = 0.01, max_trades_day: int = 2, max_losses_day: int = 2,
                  compound: bool = False, limit_through: float = 0.0, min_risk_pct: float = 0.10,
                  strategy_name: str = ""):
-        super().__init__(candles, candles, starting_cash=starting_cash, risk_pct=risk_pct,
-                         maker_fee_pct=maker_fee_pct, taker_fee_pct=taker_fee_pct,
-                         slippage_pct=slippage_pct, funding_pct_8h=funding_pct_8h,
-                         be_after_r=0.0, strategy_name=strategy_name)
+        self.candles = candles
+        self.name = strategy_name
+        self.cash0 = starting_cash
+        self.risk = risk_pct / 100
+        self.maker, self.taker, self.slip = maker_fee_pct / 100, taker_fee_pct / 100, slippage_pct / 100
+        self.funding = funding_pct_8h / 100
         self.signals = signals.sort_values("signal_time").reset_index(drop=True) if len(signals) else signals
         self.contract = contract_size
         self.max_lev = max_leverage
@@ -212,7 +235,7 @@ class SessionBacktester(FuturesBacktester):
                 planned_r=side * (tp2 - fill) / risk, stop_pct=risk / fill * 100,
                 leverage=qty * fill / (cash - pnl), strategy=s.strategy,
                 setup=k if isinstance(k := getattr(s, "kind", None), str) else s.strategy,
-                contracts=n, tp1=tp1, tp1_hit=tp1_hit, atr_pct=s.atr_d / fill * 100,
+                contracts=n, tp1=tp1, tp1_hit=tp1_hit, atr_pct=getattr(s, "atr_d", np.nan) / fill * 100,
                 signal_time=s.signal_time))
 
         tdf = pd.DataFrame([asdict(t) for t in trades])

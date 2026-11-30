@@ -1,5 +1,5 @@
-ccxt>=4.3
+ccxt>=4.3         # data download
 pandas>=2.0
-python-dotenv>=1.0
-matplotlib>=3.7   # trade plots (run_backtest_session.py)
+numpy>=1.26
+matplotlib>=3.7   # trade charts
 pytest>=7         # tests/

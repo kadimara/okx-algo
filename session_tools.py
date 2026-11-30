@@ -19,7 +19,20 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from structure import wilder_atr
+
+
+def wilder_atr(df: pd.DataFrame, length: int = 14) -> np.ndarray:
+    """Wilder ATR (same as Pine's ta.atr): RMA of the true range, seeded with an SMA.
+    The value at a candle includes that candle."""
+    prev_close = df["close"].shift(1)
+    tr = pd.concat([df["high"] - df["low"], (df["high"] - prev_close).abs(),
+                    (df["low"] - prev_close).abs()], axis=1).max(axis=1).to_numpy()
+    atr = np.full(len(tr), np.nan)
+    if len(tr) >= length:
+        atr[length - 1] = tr[:length].mean()
+        for i in range(length, len(tr)):
+            atr[i] = (atr[i - 1] * (length - 1) + tr[i]) / length
+    return atr
 
 LONDON, NEW_YORK, CET = "Europe/London", "America/New_York", "Europe/Amsterdam"
 
@@ -117,7 +130,7 @@ def add_indicators(df: pd.DataFrame, atr_len: int = 14, ema_len: int = 20, sma_d
     return out
 
 
-def load_calendar(path: str = "research/econ_calendar.csv") -> dict:
+def load_calendar(path: str = "econ_calendar.csv") -> dict:
     """{"FOMC": set(dates), "CPI": set(dates), "NFP": set(dates)}; dates are US (New York) calendar dates."""
     cal = pd.read_csv(path, comment="#")
     out = {}
