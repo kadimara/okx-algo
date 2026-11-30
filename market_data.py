@@ -19,12 +19,14 @@ def timeframe_ms(exchange, timeframe: str) -> int:
 
 
 def fetch_candles(exchange, symbol: str, timeframe: str, since_ms: int,
-                  price: str = "spot", verbose: bool = False) -> pd.DataFrame:
-    """All closed candles from since_ms until now, downloaded page by page."""
+                  price: str = "spot", verbose: bool = False, until_ms: int | None = None) -> pd.DataFrame:
+    """All closed candles from since_ms until now (or until_ms), downloaded page by page."""
     if price not in PRICE_TYPES:
         raise ValueError(f"price must be one of {PRICE_TYPES}")
     bar = timeframe_ms(exchange, timeframe)
     now = exchange.milliseconds()
+    if until_ms is not None:
+        now = min(now, until_ms + bar)
     rows, cursor = [], since_ms
 
     while cursor < now - bar:

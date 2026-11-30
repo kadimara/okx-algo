@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from session_tools import CET, session_hl
+from session_tools import CET, NEW_YORK, bar_length, session_hl
 
 WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
@@ -339,6 +339,8 @@ def plot_btc_view(df: pd.DataFrame, path: Path, end=None, h1_days: int = 7, m3_h
     ax3.set_title(f"3m - last {m3_hours} hours", fontsize=9, loc="left")
     ax3.grid(alpha=0.2)
 
-    fig.suptitle(f"{title} | {end.tz_convert(CET):%Y-%m-%d %H:%M} CET | times CET", fontsize=11)
+    now = end + bar_length(df)                           # close of the last candle shown
+    fig.suptitle(f"{title} | {now.tz_convert(CET):%a %d %b %Y %H:%M} CET ({now.tz_convert(NEW_YORK):%H:%M} New York)"
+                 " | times CET", fontsize=11)
     fig.savefig(path, bbox_inches="tight")
     plt.close(fig)
