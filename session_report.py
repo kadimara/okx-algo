@@ -176,9 +176,9 @@ def _time_ticks(ax, seg, n=8, fmt="%d %b %H:%M"):
 
 
 def plot_trade_htf(df, sig: dict, trade: dict, path: Path, title: str,
-                   htf=(("1h", 14, "1D"),), ema_len: int = 20):
-    """Top: the 3m trade with its levels. Below: one panel per (rule, days back, time after the trade day)
-    in htf, default the 1h of the last 14 days (with the EMA20 used by S1).
+                   htf=(("1h", 7, "1D"),), ema_len: int = 20, widths=(2, 3)):
+    """Left (40%): one panel per (rule, days back, time after the trade day) in htf, default the 1h of the
+    last 7 days with the 14-day SMA used by S1. Right (60%): the 3m trade with its levels.
     The shaded part of the HTF charts is after the entry (hindsight, for reference only)."""
     import matplotlib
     matplotlib.use("Agg")
@@ -187,10 +187,10 @@ def plot_trade_htf(df, sig: dict, trade: dict, path: Path, title: str,
     agg = {"open": "first", "high": "max", "low": "min", "close": "last"}
     entry_t, exit_t = pd.Timestamp(trade["entry_time"]), pd.Timestamp(trade["exit_time"])
     day_end = pd.Timestamp(sig["time_stop"]).tz_convert(CET).normalize() + pd.Timedelta("1D")
-    fig = plt.figure(figsize=(16, 10), dpi=110)
-    gs = fig.add_gridspec(2, len(htf), height_ratios=[1.15, 1], hspace=0.32, wspace=0.12)
-    ax3 = fig.add_subplot(gs[0, :])
-    hax = [fig.add_subplot(gs[1, i]) for i in range(len(htf))]
+    fig = plt.figure(figsize=(20, 7.5), dpi=110)
+    gs = fig.add_gridspec(len(htf), 2, width_ratios=list(widths), hspace=0.3, wspace=0.1)
+    ax3 = fig.add_subplot(gs[:, 1])
+    hax = [fig.add_subplot(gs[i, 0]) for i in range(len(htf))]
 
     # ---- 3m trade chart
     seg = df.loc[pd.Timestamp(sig["plot_from"]):pd.Timestamp(sig["time_stop"]) + pd.Timedelta("15min")]
