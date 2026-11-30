@@ -176,9 +176,9 @@ def _time_ticks(ax, seg, n=8, fmt="%d %b %H:%M"):
 
 
 def plot_trade_htf(df, sig: dict, trade: dict, path: Path, title: str,
-                   htf=(("4h", 14, "1D"),), ema_len: int = 20):
+                   htf=(("1h", 14, "1D"),), ema_len: int = 20):
     """Top: the 3m trade with its levels. Below: one panel per (rule, days back, time after the trade day)
-    in htf, default the 4h of the last 14 days. A 1h panel also shows the EMA.
+    in htf, default the 1h of the last 14 days (with the EMA20 used by S1).
     The shaded part of the HTF charts is after the entry (hindsight, for reference only)."""
     import matplotlib
     matplotlib.use("Agg")

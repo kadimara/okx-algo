@@ -1,5 +1,5 @@
 """
-Example trades with the higher-timeframe picture: 3m trade + the 4h chart of the last 14 days.
+Example trades with the higher-timeframe picture: 3m trade + the 1h chart (EMA20) of the last 14 days.
 
   python plot_session_examples.py                 # S1, 6 examples (2 targets, 2 stops, 2 other)
   python plot_session_examples.py --strategy s2 --per-reason 1
