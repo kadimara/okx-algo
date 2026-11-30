@@ -19,7 +19,10 @@ Strategy 1: London Opening Range Breakout (3m candles).
                 "none" = OR only, "asia" (default), "pd", "either" = Asia OR previous day, "both".
   Strength      the breakout candle must be strong: its range (strength_on="range", default) or body
                 ("body") >= strength x the average 3m candle range = ATR(14) of the 3m candles up to
-                the candle before (default 1.5; 0 = off)
+                the candle before (default 1.0; 0 = off)
+  Confirmation  confirm=1: the candle(s) after the breakout must open AND close beyond the trigger
+                line; one that closes back inside = a liquidity sweep: no trade on it, keep looking
+                for a new breakout. The signal is the close of the last confirmation candle
   Entry type    entry="limit" (default): after that close, a limit order on the broken OR line
                 (buy at the OR high / sell at the OR low), valid until 10:30 London; no retest = no
                 trade. entry="market": fill at the next candle's open.
@@ -50,7 +53,9 @@ class LondonORBParams:
                                     # close (valid until entry_end), "market" = next candle's open
     trend: str = "sma_h"            # "sma_h", "sma_d", "ema_1h" or "none"
     level_break: str = "asia"       # "none", "asia" (default), "pd", "either", "both"
-    strength: float = 1.5           # breakout candle >= strength x ATR(14) of the 3m candles; 0 = off
+    strength: float = 1.0           # breakout candle >= strength x ATR(14) of the 3m candles; 0 = off
+    confirm: int = 1                # candles after the breakout that must open AND close beyond the line
+                                    # (filters liquidity sweeps); 0 = off
     strength_on: str = "range"      # "range" (high - low) or "body" (|close - open|)
     first_break_only: bool = True
     stop_mode: str = "mid"          # "mid" or "opposite"
@@ -78,7 +83,7 @@ class LondonORB:
         p = self.p
         return (f"{self.name} (OR {p.or_minutes}m, ATR {p.atr_min:.2f}-{p.atr_max:.2f}, "
                 f"vwap {'on' if p.use_vwap else 'off'}, trend {p.trend}, "
-                f"break {p.level_break}, strength {p.strength:g}x {p.strength_on}, {p.entry} entry, stop {p.stop_mode}, target {p.target_r}R)")
+                f"break {p.level_break}, strength {p.strength:g}x {p.strength_on}, confirm {p.confirm}, {p.entry} entry, stop {p.stop_mode}, target {p.target_r}R)")
 
     def analyze(self, df: pd.DataFrame) -> pd.DataFrame:
         """df: 3m candles with vwap, atr_d, ema_1h, sma_d, sma_h columns (session_tools.add_indicators)."""
@@ -135,7 +140,9 @@ class LondonORB:
             if ratio < p.atr_min or ratio > p.atr_max:
                 continue
             up_line, dn_line = trigger_line(1, orh, ah, pdh), trigger_line(-1, orl, al, pdl)
-            for j in range(ir1, ie1):
+            j = ir1 - 1
+            while j + 1 < ie1:
+                j += 1
                 up, dn = c[j] > up_line, c[j] < dn_line
                 if not (up or dn):
                     continue
@@ -152,10 +159,19 @@ class LondonORB:
                     if p.first_break_only:
                         break
                     continue
+                line = up_line if side == 1 else dn_line
+                jj, swept = j, False
+                for q in range(j + 1, j + 1 + p.confirm):          # acceptance beyond the line
+                    if q >= ie1 or not (side * (o[q] - line) > 0 and side * (c[q] - line) > 0):
+                        swept = True
+                        break
+                    jj = q
+                if swept:
+                    continue                                         # sweep: wait for a new breakout
                 mid = (orh + orl) / 2
                 stop = mid if p.stop_mode == "mid" else (orl if side == 1 else orh)
                 rows.append({
-                    "strategy": self.name, "day": d, "sig_i": j, "signal_time": df.index[j],
+                    "strategy": self.name, "day": d, "sig_i": jj, "signal_time": df.index[jj], "break_time": df.index[j],
                     "side": side, "stop": stop,
                     "tp1_r": p.target_r if p.tp1_frac >= 1 else p.tp1_r, "tp1_level": np.nan,
                     "tp1_frac": p.tp1_frac,

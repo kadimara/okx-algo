@@ -141,6 +141,10 @@ def main():
 
     # ---------- 3. filters on / off ----------
     say("\n" + "=" * 110 + "\n3. S1 ENTRY TYPE AND VWAP / TREND FILTERS (full period, other parameters default)\n" + "=" * 110)
+    for cf in (0, 1, 2):
+        sig_c = LondonORB(replace(s1.p, confirm=cf), cal).analyze(df)
+        st, st_oos = run(sig_c)["stats"], run(sig_c, split, t1)["stats"]
+        say(f"  confirm {cf} candle(s) open+close beyond: {fmt_stats(st)} | OOS avg {st_oos.get('avg_r', float('nan')):+.3f}R")
     for k, on, fb in itertools.product((0.0, 1.0, 1.5, 2.0), ("range", "body"), (True, False)):
         if k == 0 and (on == "body" or not fb):
             continue

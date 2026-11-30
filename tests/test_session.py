@@ -266,7 +266,7 @@ def test_breakout_candle_strength(data):
     sig = st.analyze(data)
     assert len(sig) > 0
     for s in sig.itertuples():
-        j = s.sig_i
+        j = data.index.get_loc(s.break_time)          # the breakout candle (signal = confirmation candle)
         rng = data["high"].iloc[j] - data["low"].iloc[j]
         assert rng >= 1.5 * data["atr_3m"].iloc[j - 1]
 
@@ -281,3 +281,17 @@ def test_single_target_exits_everything_without_break_even():
     c2 = candles([[100, 100, 100, 100], [100, 102, 99.5, 101.5], [101.5, 101.6, 98.9, 99], [99, 99, 99, 99]])
     t2 = engine(c2, sig)
     assert t2.iloc[0]["reason"] == "stop" and t2.iloc[0]["r"] == pytest.approx(-1.0)
+
+
+def test_confirmation_candle_opens_and_closes_beyond(data):
+    st = LondonORB(LondonORBParams(atr_min=0.0, atr_max=99, use_vwap=False, trend="none", level_break="none",
+                                   strength=0.0, confirm=1, skip_fomc=False))
+    sig = st.analyze(data)
+    assert len(sig) > 0
+    for s in sig.itertuples():
+        b = data.index.get_loc(s.break_time)
+        assert s.sig_i == b + 1
+        line = s.lv_or_high if s.side == 1 else s.lv_or_low
+        for col in ("open", "close"):
+            assert s.side * (data[col].iloc[s.sig_i] - line) > 0
+        assert s.side * (data["close"].iloc[b] - line) > 0
