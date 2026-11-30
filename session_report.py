@@ -222,9 +222,9 @@ def plot_trade_htf(df, sig: dict, trade: dict, path: Path, title: str,
         bars = df.loc[start:stop_t - pd.Timedelta("1ns")].resample(rule).agg(agg).dropna()
         x = _draw_candles(ax, bars, 0.65)
         if rule == "1h":
-            hist = df.loc[start - pd.Timedelta(days=10):stop_t - pd.Timedelta("1ns"), "close"].resample("1h").last().dropna()
-            ema = hist.ewm(span=ema_len, adjust=False).mean().reindex(bars.index)
-            ax.plot(x, ema.to_numpy(), color="#6d597a", lw=1.1, label=f"EMA{ema_len}")
+            if "sma_d" in df:                    # the S1 trend line: 14-day SMA, as known at each hour's close
+                line = df.loc[start:stop_t - pd.Timedelta("1ns"), "sma_d"].resample("1h").last().reindex(bars.index)
+                ax.plot(x, line.to_numpy(), color="#6d597a", lw=1.3, label="SMA 14 days", drawstyle="steps-post")
             ax.legend(loc="upper left", fontsize=7, frameon=False)
         ie = xi(bars, entry_t.floor(rule))
         ax.axvspan(ie - 0.5, len(bars) - 0.5, color="#adb5bd", alpha=0.18, lw=0)

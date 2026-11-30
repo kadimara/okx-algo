@@ -138,11 +138,11 @@ def main():
         + "\n".join("    " + ln for ln in sw2.to_string(index=False).splitlines()))
 
     # ---------- 3. filters on / off ----------
-    say("\n" + "=" * 110 + "\n3. S1 VWAP / EMA FILTERS (full period, other parameters default)\n" + "=" * 110)
-    for vw, em, fb in itertools.product((True, False), (True, False), (True, False)):
-        p = replace(s1.p, use_vwap=vw, use_ema=em, first_break_only=fb)
+    say("\n" + "=" * 110 + "\n3. S1 VWAP / TREND FILTERS (full period, other parameters default)\n" + "=" * 110)
+    for vw, tr, fb in itertools.product((True, False), ("sma_d", "ema_1h", "none"), (True, False)):
+        p = replace(s1.p, use_vwap=vw, trend=tr, first_break_only=fb)
         st = run(LondonORB(p, cal).analyze(df))["stats"]
-        say(f"  vwap {'on ' if vw else 'off'} ema {'on ' if em else 'off'} "
+        say(f"  vwap {'on ' if vw else 'off'} trend {tr:<6} "
             f"{'first break only' if fb else 'first passing break'}: {fmt_stats(st)}")
 
     # ---------- 4. in-sample / out-of-sample ----------

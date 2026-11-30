@@ -6,8 +6,10 @@ Strategy 1: London Opening Range Breakout (3m candles).
   Size filter   skip the day if OR width < atr_min or > atr_max of the 14-day ATR
                 (ATR of completed UTC days only)
   Entry         first 3m candle that CLOSES outside the OR, closing between the OR end
-                and 10:30 London. Long: close > OR high and > session VWAP and (optional)
-                > 1h EMA20. Short mirrored. Fill at the next candle's open (engine).
+                and 10:30 London. Long: close > OR high and > session VWAP and above the
+                trend line. Short mirrored. Trend line (trend): "sma_d" = SMA of the last 14
+                completed daily closes (default), "ema_1h" = EMA20 of completed 1h closes,
+                "none" = no trend filter. Fill at the next candle's open (engine).
                 first_break_only=True: if that first close outside fails a filter, no trade
                 that day; False: keep looking for a close that passes all filters.
   Stop          OR midpoint (stop_mode "mid") or the opposite side of the OR ("opposite")
@@ -32,7 +34,7 @@ class LondonORBParams:
     atr_min: float = 0.10
     atr_max: float = 0.40
     use_vwap: bool = True
-    use_ema: bool = True
+    trend: str = "sma_d"            # "sma_d", "ema_1h" or "none"
     first_break_only: bool = True
     stop_mode: str = "mid"          # "mid" or "opposite"
     tp1_r: float = 1.0
@@ -58,15 +60,18 @@ class LondonORB:
     def describe(self) -> str:
         p = self.p
         return (f"{self.name} (OR {p.or_minutes}m, ATR {p.atr_min:.2f}-{p.atr_max:.2f}, "
-                f"vwap {'on' if p.use_vwap else 'off'}, ema {'on' if p.use_ema else 'off'}, "
+                f"vwap {'on' if p.use_vwap else 'off'}, trend {p.trend}, "
                 f"stop {p.stop_mode}, target {p.target_r}R)")
 
     def analyze(self, df: pd.DataFrame) -> pd.DataFrame:
-        """df: 3m candles with vwap, atr_d, ema_1h columns (session_tools.add_indicators)."""
+        """df: 3m candles with vwap, atr_d, ema_1h, sma_d columns (session_tools.add_indicators)."""
         p = self.p
         tn = df.index.as_unit("ns").asi8
         o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
-        vwap, atr, ema = (df[k].to_numpy(float) for k in ("vwap", "atr_d", "ema_1h"))
+        vwap, atr = (df[k].to_numpy(float) for k in ("vwap", "atr_d"))
+        if p.trend not in ("sma_d", "ema_1h", "none"):
+            raise ValueError("trend must be sma_d, ema_1h or none")
+        trend = df[p.trend].to_numpy(float) if p.trend != "none" else np.full(len(df), np.nan)
         bar = bar_length(df)
         end_close = df.index[-1] + bar
         fomc = self.cal.get("FOMC", set())
@@ -104,8 +109,8 @@ class LondonORB:
                 ok = True
                 if p.use_vwap:
                     ok &= bool(np.isfinite(vwap[j]) and side * (c[j] - vwap[j]) > 0)
-                if p.use_ema:
-                    ok &= bool(np.isfinite(ema[j]) and side * (c[j] - ema[j]) > 0)
+                if p.trend != "none":
+                    ok &= bool(np.isfinite(trend[j]) and side * (c[j] - trend[j]) > 0)
                 if not ok:
                     if p.first_break_only:
                         break
@@ -120,7 +125,7 @@ class LondonORB:
                     "tp2_level": (ah if side == 1 else al) if p.use_asia_target else np.nan,
                     "time_stop": flat, "atr_d": a, "or_atr": ratio,
                     "lv_or_high": orh, "lv_or_low": orl, "lv_asia_high": ah, "lv_asia_low": al,
-                    "lv_vwap": vwap[j], "lv_ema": ema[j],
+                    "lv_vwap": vwap[j], "lv_trend": trend[j],
                     "plot_from": a0,
                 })
                 break

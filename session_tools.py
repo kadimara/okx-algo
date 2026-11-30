@@ -10,6 +10,7 @@ Indicators are lookahead-free when used at a candle's CLOSE:
   session_vwap  - cumulative typical price x volume since 00:00 UTC, including the candle itself
   daily_atr     - Wilder ATR(14) of UTC daily bars; a day's value is only visible after that day closed
   ema_1h        - EMA(20) of 1h closes; an hour's value is only visible after that hour closed
+  sma_d         - SMA(14) of UTC daily closes; a day's close is only used after that day closed
 """
 from pathlib import Path
 
@@ -82,11 +83,25 @@ def ema_1h(df: pd.DataFrame, length: int = 20) -> pd.Series:
     return _known_at_close(ema, pd.Timedelta("1h"), df).rename("ema_1h")
 
 
-def add_indicators(df: pd.DataFrame, atr_len: int = 14, ema_len: int = 20) -> pd.DataFrame:
+def _daily_bars(df: pd.DataFrame) -> pd.DataFrame:
+    d = df.resample("1D").agg({"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
+    if d.index[-1] + pd.Timedelta("1D") > df.index[-1] + bar_length(df):
+        d = d.iloc[:-1]                                  # last day not complete yet
+    return d
+
+
+def sma_daily(df: pd.DataFrame, length: int = 14) -> pd.Series:
+    """SMA of the last `length` completed UTC daily closes."""
+    sma = _daily_bars(df)["close"].rolling(length).mean()
+    return _known_at_close(sma, pd.Timedelta("1D"), df).rename("sma_d")
+
+
+def add_indicators(df: pd.DataFrame, atr_len: int = 14, ema_len: int = 20, sma_days: int = 14) -> pd.DataFrame:
     out = df.copy()
     out["vwap"] = session_vwap(df)
     out["atr_d"] = daily_atr(df, atr_len)
     out["ema_1h"] = ema_1h(df, ema_len)
+    out["sma_d"] = sma_daily(df, sma_days)
     return out
 
 

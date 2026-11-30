@@ -75,7 +75,7 @@ def test_london_range_ends_at_ny_open_across_dst(data):
 
 
 def test_orb_windows(data):
-    sig = LondonORB(LondonORBParams(atr_min=0.0, atr_max=99, use_vwap=False, use_ema=False,
+    sig = LondonORB(LondonORBParams(atr_min=0.0, atr_max=99, use_vwap=False, trend="none",
                                     skip_fomc=False)).analyze(data)
     assert len(sig) > 0
     for s in sig.itertuples():
@@ -93,7 +93,7 @@ def test_indicators_have_no_lookahead():
     full = add_indicators(df)
     for cut in (df.index[5000], df.index[7777], df.index[12000]):
         part = add_indicators(df.loc[:cut])
-        for col in ("vwap", "atr_d", "ema_1h"):
+        for col in ("vwap", "atr_d", "ema_1h", "sma_d"):
             a, b = full.loc[:cut, col], part[col]
             m = a.notna() & b.notna()
             assert np.allclose(a[m], b[m]), col
