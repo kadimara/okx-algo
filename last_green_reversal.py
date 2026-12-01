@@ -100,6 +100,77 @@ class LastGreenReversal:
         return rows
 
 
+def ny_open_levels(df: pd.DataFrame) -> pd.DataFrame:
+    """Per weekday (New York date): the time of the 09:30 open and the lows that could be swept there,
+    each with whether it was still unbroken at 09:30 NY.
+      tokyo    - Tokyo session low (09:00-15:30 Tokyo time, the same date)
+      london   - London session low (08:00 London time until the New York open)
+      prev_day - the previous UTC day's low
+      day      - the low of today so far (00:00 UTC to 09:30 NY)"""
+    lo = df["low"]
+    days = pd.Index(sorted({d.date() for d in df.index.tz_convert("America/New_York")}))
+    rows = []
+    for d in days:
+        if d.weekday() >= 5:
+            continue
+        ny_open = pd.Timestamp(f"{d} 09:30", tz="America/New_York").tz_convert("UTC")
+        utc0 = pd.Timestamp(f"{d}", tz="UTC")
+        win = {
+            "tokyo": (pd.Timestamp(f"{d} 09:00", tz="Asia/Tokyo"), pd.Timestamp(f"{d} 15:30", tz="Asia/Tokyo")),
+            "london": (pd.Timestamp(f"{d} 08:00", tz="Europe/London"), ny_open),
+            "prev_day": (utc0 - pd.Timedelta("1D"), utc0),
+            "day": (utc0, ny_open),
+        }
+        row = {"date": d, "ny_open": ny_open}
+        for k, (a, b) in win.items():
+            a, b = a.tz_convert("UTC"), b.tz_convert("UTC")
+            seg = lo.loc[a:b - pd.Timedelta("1ns")]
+            if seg.empty:
+                row[k], row[k + "_intact"] = np.nan, False
+                continue
+            v = seg.min()
+            after = lo.loc[b:ny_open - pd.Timedelta("1ns")]
+            row[k], row[k + "_intact"] = v, bool(after.empty or after.min() >= v)
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+SWEEP_LEVELS = ("tokyo", "london", "prev_day", "day")
+
+
+def ny_open_sweep_signals(df: pd.DataFrame, signals: pd.DataFrame, low_from: str = "09:30",
+                          low_until: str = "11:00", confirm_until: str = "12:00",
+                          levels=("tokyo", "london", "prev_day")) -> pd.DataFrame:
+    """Keep the setups whose swing low formed in the New York window and took out one of `levels`
+    (unbroken until 09:30 NY), confirmed before `confirm_until` NY. First one per day.
+    The kept orders wait without a time limit until the next kept setup."""
+    if signals.empty:
+        return signals
+    lv = ny_open_levels(df).set_index("date")
+    low_ny = signals.low_time.dt.tz_convert("America/New_York")
+    conf_ny = signals.signal_time.dt.tz_convert("America/New_York")
+    out = []
+    for i, s in signals.iterrows():
+        d = low_ny[i].date()
+        if d not in lv.index:
+            continue
+        a = pd.Timestamp(f"{d} {low_from}", tz="America/New_York")
+        b = pd.Timestamp(f"{d} {low_until}", tz="America/New_York")
+        c = pd.Timestamp(f"{d} {confirm_until}", tz="America/New_York")
+        if not (a <= low_ny[i] < b and conf_ny[i] < c):
+            continue
+        swing_low = df["low"].iloc[df.index.get_loc(s.low_time)]
+        swept = [k for k in levels if lv.at[d, k + "_intact"] and swing_low < lv.at[d, k]]
+        if swept:
+            out.append({**s.to_dict(), "swept": "+".join(swept), "date": d})
+    if not out:
+        return signals.iloc[0:0]
+    res = pd.DataFrame(out).drop_duplicates("date").drop(columns="date").reset_index(drop=True)
+    end = df.index[-1] + pd.Timedelta(days=1)
+    res["limit_until"] = list(res.signal_time.iloc[1:] + pd.Timedelta("1ns")) + [end]
+    return res
+
+
 def main():
     from session_backtester import SessionBacktester
     from session_tools import load_3m
